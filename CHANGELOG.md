@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.0
+
+- `trace callers` on a `.sharp` declaration lists every call `mago outline` resolved to it, `EXTRACTED`. A call `mago` gave a target reaches the declaration of that full name, else the member its class gets from its traits, then its parents, then its interfaces, as PHP looks it up, so a call through a subclass, a trait, `super.f()`, or `super<X>.f()` lands on the method that runs. A target outside the repository, such as PHP's `ksort` reached through `global.`, gives no caller row. A call with no target keeps PHP's name rules. In php-sharp, the callers check against PHP# 0.8.104 finds all 1,538 calls `mago` resolves but the 21 that are recursion, where 0.10.1 missed 499.
+- A PHP# case that carries data, as `case Held(Instant since)`, is a `class` row, so `ParcelState.Declined(why)` is a caller of `Declined` and `held.release()` a caller of the `release` that `Held` declares. A case without data stays a property.
+- A property that holds a function, which a `mago` target names, answers `trace callers` with those calls. Every other property still exits 2, because tracer reads no property reads.
+- A call in a promoted constructor parameter's default, or in `: super(…)`, names the constructor as its caller, in PHP and PHP#, where it named the promoted property on the same line.
+- A file no reader read shows no `cyclomatic_complexity`, `functions`, or `complexity_rank`, where every `.sharp` file without `mago` showed 0, `0`, and `low`. A call that shows such a `.sharp` file, and the session-start overview of a repository holding one, end with one line naming the install command, `mago: not found, so .sharp files show no declarations or complexity. Install it: …`, and exit 0.
+- An outline value tracer doesn't know, a new symbol kind, visibility, or reference kind, no longer fails the whole file: an unknown kind is a row of kind `unknown`, as the Language Server Protocol has a client read a `SymbolKind` outside its set.
+- `vendor/bin/mago` from PHP# 0.8.105 exits 75 when it can't download its binary, as on a first run offline. tracer names that run once and stores it nowhere, so the first call after the network answers reads every `.sharp` file, where the failure stayed until the next Composer install or `trace cache clear`. `trace doctor` names it too. Any other failure is stored as before.
+- `trace stats`, the session-start Identity and Layout, and the `repo_context:` footer count each file at the complexity `trace info` shows, the sum of its functions' complexity, and use `scc`'s number only for a file tracer doesn't parse. Every language's numbers change: `cli/src/commands/read.rs` is 287 in both, where `stats` said 217. The relations index stores each file's complexity, so a warm session start in php-sharp takes 0.45 to 0.63 seconds, where it took 1.15 to 1.33.
+- `trace stats` and Identity count `.sharp` files in a `PHP#` row, their lines counted with C#'s comment rules through `scc --count-as sharp:C#`. php-sharp's 1,270 PHP# files were missing from every total. A language whose files no reader read carries no complexity.
+- The cache schema moves to 62, so the first call rebuilds.
+
 ## 0.10.1
 
 - A project's `mago` reads every `.sharp` file again after any Composer install, such as `composer update heyjordanparker/mago-sharp` to a newer PHP# release. tracer knew that `mago` only by `vendor/bin/mago`, a proxy script Composer leaves the same, so it kept the old build's answers: its failure, or no `outline`. It now also knows it by `vendor/composer/installed.json`, which Composer rewrites on every install.
