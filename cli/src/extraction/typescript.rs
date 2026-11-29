@@ -450,6 +450,7 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                             annotations: typescript_annotations(n, source),
                             self_type: None,
                             module_file: None,
+                            namespace: None,
                             supertypes: Vec::new(),
                             returned_class: None,
                             visibility: declared(n, source, lexical_parent.is_none()),
@@ -710,6 +711,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                         line,
                         shape: RefShape::Static,
                         receiver: Some(name),
+                        target: None,
                     });
                 }
             }
@@ -721,6 +723,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                         line,
                         shape,
                         receiver,
+                        target: None,
                     });
                 }
             }

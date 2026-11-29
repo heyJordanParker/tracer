@@ -1,9 +1,9 @@
-//! `trace stats` — complexity distribution under a path, read from the scc
-//! snapshot every call shares: per-language LOC/complexity aggregates, a
-//! per-file complexity distribution (median/p75/p90/p95/max), and the
-//! top-10 most-complex files.
+//! `trace stats` prints the complexity distribution of the files the scc
+//! snapshot counts under a path, each at the complexity its facts show:
+//! per-language LOC/complexity aggregates, a per-file complexity distribution
+//! (median/p75/p90/p95/max), and the top-10 most-complex files.
 
-use crate::repo_context::{FileMetrics, LanguageRow, Payload};
+use crate::repo_context::{Counts, FileMetrics, LanguageRow};
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 use std::cmp::Ordering;
@@ -45,9 +45,13 @@ fn distribution(complexities: &mut [i64]) -> Option<Distribution> {
 }
 
 /// The ten most complex files, most complex first, then by path.
-fn top_complex(payload: &Payload) -> Vec<(&String, &FileMetrics)> {
-    let mut files: Vec<(&String, &FileMetrics)> = payload.per_file.iter().collect();
-    files.sort_by(|left, right| right.1.ccn.cmp(&left.1.ccn).then_with(|| left.0.cmp(right.0)));
+fn top_complex(counts: &Counts) -> Vec<(&String, &FileMetrics, i64)> {
+    let mut files: Vec<(&String, &FileMetrics, i64)> = counts
+        .complexity
+        .iter()
+        .filter_map(|(file, complexity)| Some((file, counts.per_file.get(file)?, *complexity)))
+        .collect();
+    files.sort_by(|left, right| right.2.cmp(&left.2).then_with(|| left.0.cmp(right.0)));
     files.truncate(10);
     files
 }
@@ -98,33 +102,31 @@ pub fn run(path: &Path, as_json: bool) -> Result<Value> {
     let resolved = abs.canonicalize().unwrap_or(abs);
     let repo_root =
         crate::cache::worktree_root_for(&resolved).unwrap_or_else(|| PathBuf::from("."));
-    let (payload, metrics) = thread::scope(|scope| {
+    let (rows, (index, metrics)) = thread::scope(|scope| {
         let relations = scope.spawn(|| {
             crate::timing::phase("relations", || {
-                crate::relations::get(&repo_root).directory_metrics()
+                let index = crate::relations::get(&repo_root);
+                let metrics = index.directory_metrics();
+                (index, metrics)
             })
         });
-        let payload = crate::timing::phase("scc", || crate::repo_context::metrics_under(&resolved));
-        (payload, relations.join().unwrap())
+        let rows = crate::timing::phase("scc", || crate::repo_context::metrics_under(&resolved));
+        (rows, relations.join().unwrap())
     });
-    let payload = payload.map_err(|e| crate::process::fail(1, format!("Error: scc failed: {e:#}")))?;
-    let (distribution, top_complex) = crate::timing::phase("summary", || {
-        (distribution(&mut payload.per_file.values().map(|file| file.ccn).collect::<Vec<i64>>()), top_complex(&payload))
+    let rows = rows.map_err(|e| crate::process::fail(1, format!("Error: scc failed: {e:#}")))?;
+    let (payload, distribution) = crate::timing::phase("summary", || {
+        let counts = crate::repo_context::counted(rows, Some(|file: &str| index.complexity(file)));
+        let distribution = distribution(&mut counts.complexity.values().copied().collect::<Vec<i64>>());
+        (counts, distribution)
     });
+    let top_complex = top_complex(&payload);
     let scope = directory_scope(&resolved, &repo_root);
 
     if as_json {
         return Ok(crate::timing::phase("document", || {
             let mut languages = Map::new();
             for language in &payload.languages {
-                languages.insert(
-                    language.name.clone(),
-                    json!({
-                        "files": language.count,
-                        "lines_of_code": language.code,
-                        "cyclomatic_complexity": language.complexity,
-                    }),
-                );
+                languages.insert(language.name.clone(), language.facts());
             }
             let distribution = distribution.as_ref().map_or_else(
                 || json!({}),
@@ -140,12 +142,12 @@ pub fn run(path: &Path, as_json: bool) -> Result<Value> {
             );
             let top_complex = top_complex
                 .iter()
-                .map(|(path, file)| {
+                .map(|(path, file, complexity)| {
                     json!({
                         "path": path,
                         "language": file.language,
                         "lines": file.lines,
-                        "cyclomatic_complexity": file.ccn,
+                        "cyclomatic_complexity": complexity,
                     })
                 })
                 .collect::<Vec<_>>();
@@ -178,12 +180,7 @@ pub fn run(path: &Path, as_json: bool) -> Result<Value> {
         let mut languages: Vec<&LanguageRow> = payload.languages.iter().collect();
         languages.sort_by_key(|language| std::cmp::Reverse(language.code));
         for language in languages.iter().take(15) {
-            let facts = json!({
-                "files": language.count,
-                "lines_of_code": language.code,
-                "cyclomatic_complexity": language.complexity,
-            });
-            head.push_str(&format!("  {:<20} {}\n", language.name, crate::yamlfmt::flow(&facts, false)));
+            head.push_str(&format!("  {:<20} {}\n", language.name, crate::yamlfmt::flow(&language.facts(), false)));
         }
         head.push('\n');
         if let Some(distribution) = &distribution {
@@ -197,8 +194,8 @@ pub fn run(path: &Path, as_json: bool) -> Result<Value> {
             ));
         }
         head.push_str("\nTop 10 most-complex files:\n");
-        for (path, file) in &top_complex {
-            let facts = json!({"cyclomatic_complexity": file.ccn, "lines": file.lines});
+        for (path, file, complexity) in &top_complex {
+            let facts = json!({"cyclomatic_complexity": complexity, "lines": file.lines});
             head.push_str(&format!("  {path}  {}\n", crate::yamlfmt::flow(&facts, false)));
         }
         head.push_str(&format!("\nDirectories under {scope} (most imported first, direct files only):\n"));

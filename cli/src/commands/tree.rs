@@ -30,12 +30,12 @@ pub(super) fn lead<'a>(open: &mut Vec<&'a str>, rel: &'a str) -> (String, String
     (heading, indent, name)
 }
 
-pub(super) fn rank_marker(rank: &str) -> &'static str {
+pub(super) fn rank_marker(rank: Option<&str>) -> &'static str {
     match rank {
-        "low" => "·",
-        "medium" => "•",
-        "high" => "●",
-        "critical" => "⚠",
+        Some("low") => "·",
+        Some("medium") => "•",
+        Some("high") => "●",
+        Some("critical") => "⚠",
         _ => "?",
     }
 }
@@ -43,7 +43,7 @@ pub(super) fn rank_marker(rank: &str) -> &'static str {
 struct Entry {
     full: PathBuf,
     facts: Option<Facts>,
-    max_function_complexity: i64,
+    max_function_complexity: Option<i64>,
 }
 
 /// Tree walk under `base`, collecting entries at most `max_depth` folders
@@ -103,7 +103,7 @@ fn walk(base: &Path, max_depth: Option<usize>) -> Vec<Entry> {
             entries.push(Entry {
                 full: full.clone(),
                 facts: facts.map(|f| Facts::of(f, graph.as_ref())),
-                max_function_complexity: facts.map_or(0, |f| f.cyclomatic_complexity_max),
+                max_function_complexity: facts.filter(|f| f.complexity_known).map(|f| f.cyclomatic_complexity_max),
             });
         }
     }
@@ -118,7 +118,8 @@ pub fn run(path: &Path, max_depth: Option<usize>, as_json: bool) -> Result<Value
         .unwrap_or_else(|_| cache::absolutize(path));
     let base_abs = base.clone();
     let entries = walk(&base, max_depth);
-    let ctx = repo_context::repo_context(&base);
+    let summary = super::repo_counts(&base).summary;
+    let ctx = repo_context::repo_context(&summary);
 
     // Each file's facts are per-file enrichment, so they sit in `context`
     // keyed by the same path the row carries. A `--filter` that projects rows
@@ -136,7 +137,9 @@ pub fn run(path: &Path, max_depth: Option<usize>, as_json: bool) -> Result<Value
                 .unwrap_or_else(|_| e.full.to_string_lossy().to_string());
             if let Some(facts) = &e.facts {
                 let mut map = facts.to_map();
-                map.insert("max_function_complexity".into(), e.max_function_complexity.into());
+                if let Some(max) = e.max_function_complexity {
+                    map.insert("max_function_complexity".into(), max.into());
+                }
                 file_facts_by_path.insert(rel.clone(), Value::Object(map));
             }
             json!({"path": rel})
@@ -161,7 +164,7 @@ pub fn run(path: &Path, max_depth: Option<usize>, as_json: bool) -> Result<Value
     for (e, row) in entries.iter().zip(&files) {
         let rel = row["path"].as_str().unwrap_or_default();
         let (heading, indent, name) = lead(&mut open, rel);
-        let marker = rank_marker(e.facts.as_ref().map_or("unknown", |f| &f.complexity_rank));
+        let marker = rank_marker(e.facts.as_ref().and_then(|f| f.complexity_rank.as_deref()));
         let bare = format!("{heading}{indent}{marker} {name}");
         let offer = e.facts.as_ref().and_then(|facts| crate::summary::offer_headline(&mut delivery, &e.full, facts));
         let rank = e.facts.as_ref().and_then(|facts| facts.imported_by).unwrap_or(0) as i64;
@@ -175,7 +178,7 @@ pub fn run(path: &Path, max_depth: Option<usize>, as_json: bool) -> Result<Value
         offered.push(offer);
         paths.push(rel);
     }
-    let footer = repo_context::footer(&base, Some(&mut delivery)).map(|line| format!("\n{line}"));
+    let footer = repo_context::footer(&base, &summary, Some(&mut delivery)).map(|line| format!("\n{line}"));
     let root = format!("{}/", base.to_string_lossy());
     let fixed = root.len()
         + 1

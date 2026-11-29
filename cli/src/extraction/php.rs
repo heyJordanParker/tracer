@@ -7,10 +7,11 @@ use tree_sitter::{Node, Parser};
 /// Decoupled from the parse for single-parse. Caller guarantees `tree` came
 /// from the PHP grammar.
 pub fn extract_from_tree(tree: &tree_sitter::Tree, source: &[u8]) -> ExtractionResult {
+    let imports = use_imports(tree.root_node(), source);
     ExtractionResult {
         language: "php".into(),
-        imports: use_imports(tree.root_node(), source),
-        declarations: walk_declarations(tree.root_node(), source),
+        declarations: walk_declarations(tree.root_node(), source, &imports),
+        imports,
         references: walk_references(tree.root_node(), source),
     }
 }
@@ -106,12 +107,12 @@ fn push_use_import(out: &mut Vec<Import>, clause: &str, (line, end_line): (i64, 
 /// functions declared inside other functions). A `method_declaration`
 /// carries its enclosing class/interface/trait/enum name as `container`;
 /// a `function_definition` and the type declarations themselves have none.
-fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
+fn walk_declarations(root: Node, source: &[u8], imports: &[Import]) -> Vec<Declaration> {
     let mut out = Vec::new();
     let mut ranges = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut stack: Vec<(Node, Option<String>)> = vec![(root, None)];
-    while let Some((n, container)) = stack.pop() {
+    let mut stack: Vec<(Node, Option<String>, Option<String>)> = vec![(root, None, None)];
+    while let Some((n, container, namespace)) = stack.pop() {
         let kind: Option<&str> = match n.kind() {
             "class_declaration" => Some("class"),
             "interface_declaration" => Some("interface"),
@@ -170,7 +171,8 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                             annotations: php_annotations(n, source),
                             self_type: None,
                             module_file: None,
-                            supertypes: php_supertypes(n, source),
+                            namespace: namespace.clone(),
+                            supertypes: php_supertypes(n, source, namespace.as_deref(), imports),
                             returned_class: returned,
                             visibility: visibility(n, source),
                         });
@@ -178,15 +180,25 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                 }
             }
         }
+        let named = |definition: Node| {
+            definition
+                .child_by_field_name("name")
+                .and_then(|name| name.utf8_text(source).ok())
+                .map(str::to_string)
+        };
+        let mut child_namespace = if n.kind() == "namespace_definition" { named(n) } else { namespace };
         let mut c = n.walk();
         for child in n.children(&mut c) {
-            stack.push((child, child_container.clone()));
+            if child.kind() == "namespace_definition" && child.child_by_field_name("body").is_none() {
+                child_namespace = named(child);
+            }
+            stack.push((child, child_container.clone(), child_namespace.clone()));
         }
     }
     crate::extraction::nest(out, ranges, |candidate| matches!(candidate.kind.as_str(), "class" | "enum" | "interface"))
 }
 
-fn php_supertypes(node: Node, source: &[u8]) -> Vec<String> {
+fn php_supertypes(node: Node, source: &[u8], namespace: Option<&str>, imports: &[Import]) -> Vec<String> {
     let mut cursor = node.walk();
     let children: Vec<Node> = node.named_children(&mut cursor).collect();
     let names_in = |clause: Node| {
@@ -194,7 +206,8 @@ fn php_supertypes(node: Node, source: &[u8]) -> Vec<String> {
         clause
             .named_children(&mut cursor)
             .filter(|named| matches!(named.kind(), "name" | "qualified_name"))
-            .filter_map(|named| last_name_segment(named, source))
+            .filter_map(|named| named.utf8_text(source).ok())
+            .map(|written| full_name(&written.replace("\\\\", "\\"), namespace, imports))
             .collect::<Vec<String>>()
     };
     let traits = node.child_by_field_name("body").into_iter().flat_map(|body| {
@@ -442,6 +455,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                             line,
                             shape: RefShape::Free,
                             receiver: None,
+                            target: None,
                         });
                     }
                 }
@@ -454,6 +468,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                             line: method.start_position().row as i64 + 1,
                             shape: RefShape::Member,
                             receiver: member_receiver(n, source, &[]),
+                            target: None,
                         });
                     }
                 }
@@ -469,6 +484,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                             line: method.start_position().row as i64 + 1,
                             shape: RefShape::Static,
                             receiver: scope_class.clone(),
+                            target: None,
                         });
                     }
                 }
@@ -482,6 +498,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                                 line,
                                 shape: RefShape::Static,
                                 receiver: Some(name),
+                                target: None,
                             });
                         }
                     }
@@ -500,6 +517,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                                 line,
                                 shape: RefShape::Static,
                                 receiver: Some(name),
+                                target: None,
                             });
                         }
                     }
@@ -517,6 +535,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                                 line,
                                 shape: RefShape::Static,
                                 receiver: Some(name),
+                                target: None,
                             });
                         }
                         break;
@@ -534,6 +553,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                                     line,
                                     shape: RefShape::Static,
                                     receiver: Some(name),
+                                    target: None,
                                 });
                             }
                         }
@@ -607,6 +627,7 @@ fn push_named_type(node: Node, source: &[u8], out: &mut Vec<Reference>) {
                         line: n.start_position().row as i64 + 1,
                         shape: RefShape::Static,
                         receiver: Some(name),
+                        target: None,
                     });
                 }
             }
@@ -931,6 +952,21 @@ fn returned_class(header: &str, container: Option<&str>) -> Option<String> {
         "self" | "static" => container.map(str::to_string),
         _ => class.rsplit('\\').next().map(str::to_string),
     }
+}
+
+fn full_name(written: &str, namespace: Option<&str>, imports: &[Import]) -> String {
+    if let Some(full) = written.strip_prefix('\\') {
+        return full.to_string();
+    }
+    let (first, rest) = written.split_once('\\').map_or((written, None), |(first, rest)| (first, Some(rest)));
+    let bound = imports
+        .iter()
+        .find(|import| import.binding().is_some_and(|binding| binding.eq_ignore_ascii_case(first)));
+    let head: Vec<&str> = match bound {
+        Some(import) => [Some(import.module.as_str()), import.symbol.as_deref()].into_iter().flatten().collect(),
+        None => [namespace, Some(first)].into_iter().flatten().collect(),
+    };
+    head.into_iter().chain(rest).collect::<Vec<&str>>().join("\\")
 }
 
 fn last_name_segment(node: Node, source: &[u8]) -> Option<String> {

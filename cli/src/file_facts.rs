@@ -42,6 +42,7 @@ pub struct FileFacts {
     pub cyclomatic_complexity_total: i64,
     pub cyclomatic_complexity_max: i64,
     pub rank: String,
+    pub complexity_known: bool,
     pub functions: Vec<ccn::FunctionFact>,
     #[serde(skip)]
     pub last_modified: Option<String>,
@@ -158,13 +159,21 @@ pub fn of_bytes(bytes: &[u8], path: &str, repo_root: &Path) -> FileFacts {
     let stored = |key: &str| {
         cache::load_bytes(cache::NAMESPACE_FILE, key, repo_root).and_then(|stored| FileFacts::from_bytes(&stored, repo_root))
     };
-    stored(&key).or_else(|| stored(&blob)).unwrap_or_else(|| {
+    let facts = stored(&key).or_else(|| stored(&blob)).unwrap_or_else(|| {
         let facts = extract_facts(&full, repo_root, bytes, None);
         if facts.reader.is_some() {
             let _ = cache::save(cache::NAMESPACE_FILE, &blob, &facts.to_json(), repo_root);
         }
         facts
-    })
+    });
+    if unread_sharp(&facts) {
+        extraction::sharp::left_unread(repo_root);
+    }
+    facts
+}
+
+fn unread_sharp(facts: &FileFacts) -> bool {
+    extraction::sharp::reads(&facts.path) && facts.reader.is_none()
 }
 
 pub fn extraction_of(bytes: &[u8], path: &str, repo_root: &Path) -> Option<crate::extraction::ExtractionResult> {
@@ -217,11 +226,17 @@ fn ccn_scalars(functions: &[ccn::FunctionFact]) -> (i64, i64, i64) {
 }
 
 /// scc's count for a file whose code gives none of its own: its complexity
-/// when it has no functions, its language when nothing extracted it.
+/// when it has no functions and is no `.sharp` file, whose one reader of
+/// complexity is `mago`, and its language when nothing extracted it.
 fn with_scc(facts: &mut FileFacts, scc_data: Option<&repo_context::FileMetrics>) {
+    if extraction::sharp::reads(&facts.path) {
+        facts.language = Some(extraction::sharp::EXTENSION.to_string());
+        return;
+    }
     if facts.functions.is_empty() {
         facts.cyclomatic_complexity_total = scc_data.map_or(0, |data| data.ccn);
         facts.rank = rank(facts.cyclomatic_complexity_total).to_string();
+        facts.complexity_known |= scc_data.is_some();
     }
     if facts.language.is_none() {
         facts.language = scc_data.map(|data| data.language.clone());
@@ -253,19 +268,19 @@ fn extract_facts(
     path: &Path,
     repo_root: &Path,
     source_bytes: &[u8],
-    outlined: Option<(Extraction, Vec<ccn::FunctionFact>)>,
+    outlined: Option<(Extraction, Option<Vec<ccn::FunctionFact>>)>,
 ) -> FileFacts {
     let relative = cache::relative_to_root(path, repo_root);
     let path_str = path.to_string_lossy().to_string();
 
     // One parse, shared. `ccn::lang_for_path` is the single source of truth
     // for the grammar; the extractor's grammar for py/ts/php is identical.
-    let (functions, extraction, leading_comment): (Vec<ccn::FunctionFact>, Extraction, Option<String>) =
+    let (functions, extraction, leading_comment): (Option<Vec<ccn::FunctionFact>>, Extraction, Option<String>) =
         match ccn::lang_for_path(&path_str) {
             Some((lang_name, language)) => {
                 let mut parser = tree_sitter::Parser::new();
                 if parser.set_language(&language).is_err() {
-                    (Vec::new(), Extraction::Unsupported, extraction::leading_comment(source_bytes, None))
+                    (None, Extraction::Unsupported, extraction::leading_comment(source_bytes, None))
                 } else if let Some(tree) = parser.parse(source_bytes, None) {
                     let facts = ccn::facts_from_tree(&tree, source_bytes, lang_name);
                     // Reuse the tree for extraction whenever the extractor
@@ -279,9 +294,9 @@ fn extract_facts(
                         // is `ctags` for a grammar like Lua's.
                         None => extraction::extract(source_bytes, &path_str),
                     };
-                    (facts, extr, extraction::leading_comment(source_bytes, Some((&tree, lang_name))))
+                    (Some(facts), extr, extraction::leading_comment(source_bytes, Some((&tree, lang_name))))
                 } else {
-                    (Vec::new(), Extraction::Unsupported, extraction::leading_comment(source_bytes, None))
+                    (None, Extraction::Unsupported, extraction::leading_comment(source_bytes, None))
                 }
             }
             None => {
@@ -295,7 +310,10 @@ fn extract_facts(
         Extraction::Failed(reason) => (None, Some(reason)),
         Extraction::Unsupported => (None, None),
     };
+    let temporary = extraction_failure.as_ref().is_some_and(|failure| failure.temporary);
 
+    let complexity_known = functions.is_some();
+    let functions = functions.unwrap_or_default();
     let (ccn_total, ccn_max, function_count) = ccn_scalars(&functions);
     let loc = line_count(source_bytes);
 
@@ -312,12 +330,13 @@ fn extract_facts(
         cyclomatic_complexity_total: ccn_total,
         cyclomatic_complexity_max: ccn_max,
         rank: rank(ccn_total).to_string(),
+        complexity_known,
         functions,
         mtime_ns,
         size_bytes,
         extraction,
         extraction_failure,
-        reader: extraction::reader(path),
+        reader: extraction::reader(path).filter(|_| !temporary),
         leading_comment,
         ..FileFacts::default()
     }
@@ -525,6 +544,9 @@ pub fn get(path: &Path, repo_root: &Path) -> Option<FileFacts> {
 pub fn get_batch(paths: &[PathBuf], repo_root: &Path) -> HashMap<String, FileFacts> {
     crate::timing::phase("facts", || {
         let (resolved, _) = resolve(paths, repo_root, None);
+        if resolved.iter().any(|(_, _, facts)| unread_sharp(facts)) {
+            extraction::sharp::left_unread(repo_root);
+        }
         let git_paths: Vec<String> = resolved.iter().map(|(_, git_rel, _)| git_rel.clone()).collect();
         let git_map = git_activity::for_paths(repo_root, &git_paths);
         resolved.into_iter().map(|(rel, git_rel, facts)| (rel, with_git(facts, &git_rel, &git_map))).collect()
@@ -636,7 +658,7 @@ fn resolve(paths: &[PathBuf], repo_root: &Path, limit: Option<Instant>) -> (Vec<
             Err(miss) => misses.push(miss),
         }
     }
-    let mut outlined: Vec<Option<(Extraction, Vec<ccn::FunctionFact>)>> = misses.iter().map(|_| None).collect();
+    let mut outlined: Vec<Option<(Extraction, Option<Vec<ccn::FunctionFact>>)>> = misses.iter().map(|_| None).collect();
     let sharp: Vec<usize> = (0..misses.len()).filter(|&at| extraction::sharp::reads(&misses[at].job.rel)).collect();
     for chunk in sharp.chunks(RESOLVE_CHUNK) {
         if past_limit() {
@@ -663,7 +685,7 @@ fn resolve(paths: &[PathBuf], repo_root: &Path, limit: Option<Instant>) -> (Vec<
                 return None;
             }
             let mut facts = extract_facts(&j.abs, repo_root, &data, outlined);
-            let mut storable = can_persist;
+            let mut storable = can_persist && !facts.extraction_failure.as_ref().is_some_and(|failure| failure.temporary);
             if requires_scc(&facts.functions, &facts.extraction) {
                 let scc = scc.get_or_init(|| repo_context::metrics(repo_root));
                 with_scc(&mut facts, scc.per_file.get(&j.git_rel));

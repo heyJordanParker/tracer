@@ -4,7 +4,7 @@
 //! which reads `.sharp` files, is optional: it is listed with its install
 //! command and never fails the check.
 
-use crate::extraction::sharp::Mago;
+use crate::extraction::sharp::{Mago, MAGO_INSTALL, MAGO_UPDATE};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -43,13 +43,6 @@ const REQUIRED_BINARIES: &[(&str, &str, &str, &str)] = &[
         "scoop install ripgrep",
     ),
 ];
-
-/// How to install `mago`, which reads `.sharp` files: the shell installer
-/// from php-sharp's GitHub releases, or the Composer package that puts it in
-/// the project's `vendor/bin`.
-const MAGO_INSTALL: &str = "curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/heyJordanParker/php-sharp/master/sharp/mago/scripts/install.sh | bash  # or composer require --dev heyjordanparker/mago-sharp";
-
-const MAGO_UPDATE: &str = "tracer reads .sharp files with mago 0.8.1 or later, which has `mago outline`: mago self-update, or composer update heyjordanparker/mago-sharp";
 
 /// Mirrors `deps.detect_platform`: darwin / linux / windows, else linux.
 pub fn detect_platform() -> &'static str {
@@ -174,6 +167,7 @@ pub fn run() -> Result<()> {
             println!("  \u{2717} mago, for .sharp files: {} has no outline command", binary.path());
             println!("    update: {MAGO_UPDATE}");
         }
+        Mago::Unavailable(reason) => println!("  \u{2717} mago, for .sharp files: {reason}"),
         Mago::Missing => {
             println!("  \u{2717} mago, for .sharp files");
             println!("    install: {MAGO_INSTALL}");

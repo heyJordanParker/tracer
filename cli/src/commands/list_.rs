@@ -227,15 +227,16 @@ fn git_group(a: Option<&git_activity::GitActivity>) -> Option<Map<String, Value>
 /// resolved.
 fn code_group(f: &file_facts::FileFacts) -> Option<Map<String, Value>> {
     let language = f.language.as_ref()?;
-    let value = json!({
-        "language": language,
-        "lines": f.loc,
-        "cyclomatic_complexity": f.cyclomatic_complexity_total,
-        "max_function_complexity": f.cyclomatic_complexity_max,
-        "functions": f.function_count,
-        "complexity_rank": f.rank,
-    });
-    value.as_object().cloned()
+    let mut group = Map::new();
+    group.insert("language".into(), language.clone().into());
+    group.insert("lines".into(), f.loc.into());
+    if f.complexity_known {
+        group.insert("cyclomatic_complexity".into(), f.cyclomatic_complexity_total.into());
+        group.insert("max_function_complexity".into(), f.cyclomatic_complexity_max.into());
+        group.insert("functions".into(), f.function_count.into());
+        group.insert("complexity_rank".into(), f.rank.clone().into());
+    }
+    Some(group)
 }
 
 pub fn run(paths: &[PathBuf], show_hidden: bool, recent: bool, limit: Option<usize>, as_json: bool) -> Result<Value> {

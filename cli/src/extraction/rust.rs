@@ -468,6 +468,7 @@ fn walk_declarations(root: Node, source: &[u8], imports: &[Import]) -> Vec<Decla
                             module_file: (n.kind() == "mod_item")
                                 .then(|| path_attribute(&attributes, source))
                                 .flatten(),
+                            namespace: None,
                             supertypes: Vec::new(),
                             returned_class: None,
                             visibility: if follows_holder(n) { Visibility::Unknown } else { declared(n, source) },
@@ -546,6 +547,7 @@ fn walk_references(root: Site, imports: &[Import]) -> Vec<Reference> {
                         line: l,
                         shape,
                         receiver,
+                        target: None,
                     });
                 }
             }
@@ -556,6 +558,7 @@ fn walk_references(root: Site, imports: &[Import]) -> Vec<Reference> {
                         line,
                         shape: RefShape::Static,
                         receiver: Some(path),
+                        target: None,
                     });
                 }
             }
@@ -570,6 +573,7 @@ fn walk_references(root: Site, imports: &[Import]) -> Vec<Reference> {
                         line,
                         shape: RefShape::Free,
                         receiver: None,
+                        target: None,
                     });
                 }
                 out.extend(macro_arguments(n, imports));

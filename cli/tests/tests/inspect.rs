@@ -130,8 +130,8 @@ fn info_context_observes_snapshot_inputs_without_duplicate_work() {
             document["context"]["repo"],
             serde_json::json!({
                 "total_files": 7,
-                "median_file_ccn": 0,
-                "complexity_p95": 1,
+                "median_file_ccn": 2,
+                "complexity_p95": 3,
             })
         );
         let file_context = &document["context"]["files"]["src/app.py"];
@@ -259,8 +259,8 @@ fn path_outside_any_repo_still_works() {
 }
 
 /// Survey numbers are asserted exactly on a fully controlled fixture, not
-/// merely "the fields exist". Three Python files with known scc complexity:
-/// two `if`-bearing (scc complexity 1 each) and one branchless (0). A
+/// merely "the fields exist". Three Python files with known complexity:
+/// two `if`-bearing functions (2 each) and one branchless function (1). A
 /// presence-only check would pass even if every number were wrong.
 #[test]
 fn stats_reports_exact_numbers_on_known_fixture() {
@@ -295,20 +295,20 @@ fn stats_reports_exact_numbers_on_known_fixture() {
     );
     assert_eq!(
         py["cyclomatic_complexity"].as_i64().unwrap(),
-        2,
-        "scc total complexity must be exactly 2 (1 per `if`, two ifs): {py}"
+        5,
+        "total complexity must be exactly 5 (2 + 2 + 1): {py}"
     );
 
     let dist = &v["distribution"];
     assert_eq!(
         dist["max"].as_i64().unwrap(),
-        1,
-        "max per-file ccn is 1: {dist}"
+        2,
+        "max per-file ccn is 2: {dist}"
     );
     assert_eq!(
         dist["median"].as_i64().unwrap(),
-        1,
-        "median of [0,1,1] (sorted) is 1: {dist}"
+        2,
+        "median of [1,2,2] (sorted) is 2: {dist}"
     );
 
     // The exact (path, complexity) set of the per-file rows — order among
@@ -328,12 +328,49 @@ fn stats_reports_exact_numbers_on_known_fixture() {
     assert_eq!(
         got,
         vec![
-            ("a.py".to_string(), 1),
-            ("b.py".to_string(), 1),
-            ("c.py".to_string(), 0),
+            ("a.py".to_string(), 2),
+            ("b.py".to_string(), 2),
+            ("c.py".to_string(), 1),
         ],
         "per-file complexity rows wrong: {}",
         r.stdout
+    );
+}
+
+#[test]
+fn stats_and_the_primer_count_each_file_at_the_complexity_info_shows() {
+    let f = Fixture::new();
+    f.write("src/choose.py", "def choose(value):\n    if value:\n        return 1\n    return 0\n");
+    f.write("src/flag.py", "FLAG = True\nif FLAG:\n    VALUE = 1\n");
+    f.write("src/pick.py", "def left(a):\n    if a:\n        return 1\n    return 0\n\ndef right(b):\n    if b:\n        return 2\n    return 0\n");
+    f.commit("functions and one module body");
+
+    let stats = f.trace(&["stats", ".", "--json"]).ok().view();
+    let info = |file: &str| f.trace(&["info", file, "--json"]).ok().view()["files"][file]["cyclomatic_complexity"].clone();
+    for file in ["src/choose.py", "src/flag.py"] {
+        let shown = stats["top_complex"].as_array().unwrap().iter().find(|row| row["path"] == file).unwrap_or_else(|| panic!("{stats}"));
+        assert_eq!(shown["cyclomatic_complexity"], info(file), "{file}: {stats}");
+    }
+    assert_eq!(info("src/choose.py"), 2);
+    assert_eq!(info("src/flag.py"), 1, "a file with no functions keeps scc's count");
+    assert_eq!(info("src/pick.py"), 4);
+    assert_eq!(stats["languages"]["Python"]["cyclomatic_complexity"], 7, "{stats}");
+    assert_eq!(stats["distribution"]["median"], 2, "{stats}");
+    assert_eq!(stats["distribution"]["p95"], 2, "{stats}");
+
+    let repo = f.trace(&["info", "src/pick.py", "--json"]).ok().json()["context"]["repo"].clone();
+    assert_eq!(repo["median_file_ccn"], stats["distribution"]["median"], "{repo}");
+    assert_eq!(repo["complexity_p95"], stats["distribution"]["p95"], "{repo}");
+
+    let primer = f.trace(&["context"]);
+    primer.ok();
+    let line = |start: &str| primer.stdout.lines().find(|line| line.trim_start().starts_with(start)).unwrap_or_else(|| panic!("{}", primer.stdout)).to_string();
+    assert!(line("Python ").contains("cyclomatic_complexity: 7"), "Identity counts what stats counts: {}", primer.stdout);
+    assert!(line("📁 src/").contains("cyclomatic_complexity: 7"), "Layout counts what stats counts: {}", primer.stdout);
+    assert!(
+        line("repo_context:").contains("median_file_complexity: 2, complexity_p95: 2"),
+        "the footer counts what stats counts: {}",
+        primer.stdout
     );
 }
 

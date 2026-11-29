@@ -37,15 +37,15 @@ fn primer_layout_ccn_aggregate_is_exact() {
          a lite-facts or stale value would differ: {layout_line}"
     );
 
-    // repo_context footer is computed (scc) and deterministic for this
-    // fixture: two branchless-or-single-if python files → p95 0, median 0.
+    // repo_context footer counts what `stats` counts and is deterministic
+    // for this fixture: a.py 2 and c.py 1 → median 1, p95 1.
     let footer = r
         .stdout
         .lines()
         .find(|l| l.starts_with("repo_context:"))
         .expect("primer must end with a repo_context footer");
     assert!(
-        footer.contains("complexity_p95: 0") && footer.contains("median_file_complexity: 0"),
+        footer.contains("complexity_p95: 1") && footer.contains("median_file_complexity: 1"),
         "repo_context footer numbers wrong for the known fixture: {footer}"
     );
 }

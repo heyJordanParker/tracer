@@ -315,6 +315,26 @@ pub fn use_sites(relations: &Relations, names: &[Candidates], in_file: Option<&s
                     let candidates = &candidates[index];
                     let candidate_types = &candidate_types[index];
                     let declared_modules = &names[index].declared_modules;
+                    if let Some(target) = reference.target.as_deref() {
+                        let caller = caller_at(extraction, reference.line);
+                        let declared = ancestry.declaring_member(target, candidates);
+                        let in_calling_file: Vec<&Candidate> =
+                            declared.iter().copied().filter(|candidate| candidate.file == *path).collect();
+                        let declared = if in_calling_file.len() == 1 { in_calling_file } else { declared };
+                        let confidence = if declared.len() == 1 { CONFIDENCE_EXTRACTED } else { CONFIDENCE_AMBIGUOUS };
+                        for candidate in declared.into_iter().filter(|candidate| !is_recursion(path, caller.as_ref(), candidate))
+                        {
+                            out.push(UseSite {
+                                file: path.to_string(),
+                                line: reference.line,
+                                caller: caller.clone(),
+                                target_file: candidate.file.clone(),
+                                target: candidate.declaration.clone(),
+                                confidence,
+                            });
+                        }
+                        continue;
+                    }
                     let rust_scoped = crate_scoped && language == Some("rust");
                     let bound_outside = |reference: &extraction::Reference| {
                         import_resolutions.iter().zip(&extraction.imports).any(|(resolution, import)| {
@@ -514,16 +534,31 @@ fn reference_uses_binding(language: Option<&str>, reference: &extraction::Refere
     }
 }
 
-/// The innermost declaration of `extraction` whose span holds `line`.
+/// The innermost declaration of `extraction` whose span holds `line`, never
+/// a PHP promoted property, whose line belongs to its function's parameter
+/// list.
 fn caller_at(extraction: &ExtractionResult, line: i64) -> Option<Declaration> {
-    extraction::innermost(
-        extraction
-            .declarations
-            .iter()
-            .map(|declaration| (declaration.header_line, declaration.end_line)),
-        line,
-    )
-    .map(|index| extraction.declarations[index].clone())
+    let promotes_parameters = resolves_as(Some(&extraction.language)) == Some("php");
+    let holding: Vec<&Declaration> = extraction
+        .declarations
+        .iter()
+        .filter(|declaration| (declaration.header_line..=declaration.end_line).contains(&line))
+        .collect();
+    let holders: Vec<&Declaration> = holding
+        .iter()
+        .copied()
+        .filter(|property| !(promotes_parameters && holding.iter().any(|function| promotes(function, property))))
+        .collect();
+    extraction::innermost(holders.iter().map(|declaration| (declaration.header_line, declaration.end_line)), line)
+        .map(|index| holders[index].clone())
+}
+
+fn promotes(function: &Declaration, property: &Declaration) -> bool {
+    property.kind == "property"
+        && matches!(function.kind.as_str(), "function" | "method")
+        && function.parent == property.parent
+        && function.header_line <= property.header_line
+        && property.end_line <= function.end_line
 }
 
 /// A call whose calling declaration is the candidate itself is recursion and

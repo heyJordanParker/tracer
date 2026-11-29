@@ -22,3 +22,12 @@ pub mod stats;
 pub mod status;
 pub mod structure;
 pub mod tree;
+
+use crate::{relations, repo_context};
+use std::path::Path;
+
+pub fn repo_counts(path: &Path) -> repo_context::Counts {
+    let root = crate::cache::worktree_root_for(path).unwrap_or_else(|| crate::cache::display_root(path));
+    let index = relations::ready(&root);
+    repo_context::counted(repo_context::metrics(&root).per_file.clone(), index.as_deref().map(|index| |file: &str| index.complexity(file)))
+}

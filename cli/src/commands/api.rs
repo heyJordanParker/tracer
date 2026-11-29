@@ -424,7 +424,7 @@ fn render(groups: &[Group], scope: &Scope, delivery: &mut crate::session::Delive
     }
     let head = |at: usize, stage: usize| {
         let ((heading, indent, name), file) = (&leads[at], files[at].1);
-        let mut line = format!("{heading}{indent}{} {name}", super::tree::rank_marker(&file.facts.complexity_rank));
+        let mut line = format!("{heading}{indent}{} {name}", super::tree::rank_marker(file.facts.complexity_rank.as_deref()));
         if stage == 0 && offered[at].is_some() {
             line.push_str(&format!("  {}", file.facts.headline()));
         }
@@ -487,7 +487,7 @@ fn render(groups: &[Group], scope: &Scope, delivery: &mut crate::session::Delive
             };
             let collapsed = format!(
                 "{heading}{indent}{} {name}  … {listed} → {} api {}{}",
-                super::tree::rank_marker(&file.facts.complexity_rank),
+                super::tree::rank_marker(file.facts.complexity_rank.as_deref()),
                 output::trace_command(),
                 crate::shell::quote(&file.named),
                 scope.flags()

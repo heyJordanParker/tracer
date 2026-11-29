@@ -78,7 +78,7 @@ pub fn run(event: &str, harness: Harness, deadline_ms: u64, tracer_only: bool) -
     };
     let mut delivery = crate::session::Delivery::default();
     let mut answer = crate::output::within(Some(BUDGET), || events::answer(&input, &mut delivery))?;
-    let notice = crate::output::index_state(&mut delivery);
+    let notice = crate::output::left_out(&mut delivery);
     if !notice.is_empty() {
         answer.context = format!("{}\n{notice}", answer.context.trim_end_matches('\n'));
     }

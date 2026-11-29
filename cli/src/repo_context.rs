@@ -11,6 +11,7 @@
 //! counted alone when the walk would count it. A change to an ignore file,
 //! or to the scc binary itself, recounts the whole tree.
 
+use crate::extraction::sharp;
 use crate::{cache, memo, repo_files};
 use anyhow::{Context, Result};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -28,13 +29,16 @@ use std::process::Command;
 use std::sync::{Arc, OnceLock};
 
 const CACHE_KEY: &str = "repo_context_v6";
-const SCC_ARGS: [&str; 5] = [
+const SCC_ARGS: [&str; 7] = [
     "--format",
     "json",
     "--by-file",
     "--exclude-dir",
     ".tracer-cache",
+    "--count-as",
+    "sharp:C#",
 ];
+const SHARP_LANGUAGE: &str = "PHP#";
 /// The files scc reads while walking and never when handed paths, so a
 /// change to one of them is a change to what the walk would count.
 const IGNORE_FILES: [&str; 3] = [".sccignore", ".gitignore", ".ignore"];
@@ -178,13 +182,18 @@ fn scc_rows(
                     .unwrap_or_else(|_| Path::new(&file.location))
                     .to_string_lossy()
                     .to_string();
+                let (language, ccn) = if sharp::reads(&relative) {
+                    (SHARP_LANGUAGE.to_string(), 0)
+                } else {
+                    (language.name.clone(), file.complexity)
+                };
                 rows.insert(
                     relative,
                     FileMetrics {
-                        ccn: file.complexity,
+                        ccn,
                         loc: file.code,
                         lines: file.lines,
-                        language: language.name.clone(),
+                        language,
                     },
                 );
             }
@@ -205,38 +214,39 @@ fn median_int(sorted: &[i64]) -> i64 {
     }
 }
 
-/// The summary and per-language rows, both derived from the per-file rows.
-fn payload_from(per_file: BTreeMap<String, FileMetrics>) -> Payload {
-    let mut complexities: Vec<i64> = per_file.values().map(|file| file.ccn).collect();
-    complexities.sort_unstable();
-    let p95 = if complexities.is_empty() {
-        0
-    } else {
-        complexities[(((complexities.len() as f64) * 0.95) as i64 - 1).max(0) as usize]
+pub fn counted(per_file: BTreeMap<String, FileMetrics>, complexity_of: Option<impl Fn(&str) -> Option<i64>>) -> Counts {
+    let complexity: BTreeMap<String, i64> = per_file
+        .iter()
+        .filter_map(|(file, row)| {
+            let known = complexity_of.as_ref()?(file).or_else(|| (!sharp::reads(file)).then_some(row.ccn))?;
+            Some((file.clone(), known))
+        })
+        .collect();
+    let mut sorted: Vec<i64> = complexity.values().copied().collect();
+    sorted.sort_unstable();
+    let summary = Summary {
+        total_files: per_file.len() as i64,
+        median_file_ccn: (!sorted.is_empty()).then(|| median_int(&sorted)),
+        complexity_p95: (!sorted.is_empty()).then(|| sorted[(((sorted.len() as f64) * 0.95) as i64 - 1).max(0) as usize]),
     };
     let mut by_language: BTreeMap<&str, LanguageRow> = BTreeMap::new();
-    for file in per_file.values() {
-        let row = by_language
-            .entry(file.language.as_str())
-            .or_insert_with(|| LanguageRow {
-                name: file.language.clone(),
-                count: 0,
-                code: 0,
-                complexity: 0,
-            });
-        row.count += 1;
-        row.code += file.loc;
-        row.complexity += file.ccn;
+    for (file, row) in &per_file {
+        let language = by_language.entry(row.language.as_str()).or_insert_with(|| LanguageRow {
+            name: row.language.clone(),
+            ..LanguageRow::default()
+        });
+        language.count += 1;
+        language.code += row.loc;
+        if let Some(known) = complexity.get(file) {
+            *language.complexity.get_or_insert(0) += known;
+        }
     }
-    Payload {
-        available: true,
-        summary: Summary {
-            total_files: complexities.len() as i64,
-            median_file_ccn: median_int(&complexities),
-            complexity_p95: p95,
-        },
-        languages: by_language.into_values().collect(),
+    let languages = by_language.into_values().collect();
+    Counts {
         per_file,
+        complexity,
+        languages,
+        summary,
     }
 }
 
@@ -248,8 +258,10 @@ fn load_or_compute(repo_root: &Path) -> Arc<Payload> {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Summary {
     pub total_files: i64,
-    pub median_file_ccn: i64,
-    pub complexity_p95: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub median_file_ccn: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub complexity_p95: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -266,15 +278,33 @@ pub struct LanguageRow {
     pub name: String,
     pub count: i64,
     pub code: i64,
-    pub complexity: i64,
+    pub complexity: Option<i64>,
+}
+
+impl LanguageRow {
+    pub fn facts(&self) -> Value {
+        let mut facts = serde_json::Map::new();
+        facts.insert("files".into(), self.count.into());
+        facts.insert("lines_of_code".into(), self.code.into());
+        if let Some(complexity) = self.complexity {
+            facts.insert("cyclomatic_complexity".into(), complexity.into());
+        }
+        Value::Object(facts)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Payload {
     pub(crate) available: bool,
-    pub summary: Summary,
     pub per_file: BTreeMap<String, FileMetrics>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub per_file: BTreeMap<String, FileMetrics>,
+    pub complexity: BTreeMap<String, i64>,
     pub languages: Vec<LanguageRow>,
+    pub summary: Summary,
 }
 
 /// The entry on disk: every counted file's metrics and the stamp it was
@@ -393,7 +423,10 @@ fn load_or_compute_uncached(repo_root: &Path) -> Payload {
         failed: Cell::new(false),
     };
     match cache::index(&index, repo_root).ready() {
-        Some(stored) if !index.failed.get() => payload_from(stored.per_file),
+        Some(stored) if !index.failed.get() => Payload {
+            available: true,
+            per_file: stored.per_file,
+        },
         _ => empty_payload(),
     }
 }
@@ -461,23 +494,23 @@ impl cache::Index for ContextIndex<'_> {
     }
 }
 
-pub fn repo_context(path: &Path) -> Value {
-    let root = cache::worktree_root_for(path).unwrap_or_else(|| cache::display_root(path));
-    serde_json::to_value(&load_or_compute(&root).summary).unwrap_or_else(|_| json!({}))
+pub fn repo_context(summary: &Summary) -> Value {
+    serde_json::to_value(summary).unwrap_or_else(|_| json!({}))
 }
 
 /// The `repo_context:` footer line for the repository holding `path`. With
 /// a `delivery`, it is extra context shown once per agent context: `None`
 /// when the agent was shown it as it is, and only the changed keys when it
 /// changed. Without one, the whole line, for output where it is the answer.
-pub fn footer(path: &Path, delivery: Option<&mut crate::session::Delivery>) -> Option<String> {
+pub fn footer(path: &Path, summary: &Summary, delivery: Option<&mut crate::session::Delivery>) -> Option<String> {
     let root = cache::worktree_root_for(path).unwrap_or_else(|| cache::display_root(path));
-    let summary = &load_or_compute(&root).summary;
-    let facts = json!({
-        "files": summary.total_files,
-        "median_file_complexity": summary.median_file_ccn,
-        "complexity_p95": summary.complexity_p95,
-    });
+    let mut facts = serde_json::Map::new();
+    facts.insert("files".into(), summary.total_files.into());
+    if let (Some(median), Some(p95)) = (summary.median_file_ccn, summary.complexity_p95) {
+        facts.insert("median_file_complexity".into(), median.into());
+        facts.insert("complexity_p95".into(), p95.into());
+    }
+    let facts = Value::Object(facts);
     let shown = match delivery {
         None => facts,
         Some(delivery) => {
@@ -496,14 +529,14 @@ pub fn metrics(repo_root: &Path) -> Arc<Payload> {
     load_or_compute(repo_root)
 }
 
-/// The counted files under `path`, summarized as the repository's are, each
-/// keyed by its path from the repository root. Inside a repository they come
+/// The counted files under `path`, each keyed by its path from the
+/// repository root. Inside a repository they come
 /// from the snapshot every call shares; outside one, scc walks `path` and
 /// each file is keyed by its absolute path. Fails when scc can't count.
-pub fn metrics_under(path: &Path) -> Result<Payload> {
+pub fn metrics_under(path: &Path) -> Result<BTreeMap<String, FileMetrics>> {
     let Some(root) = cache::worktree_root_for(path) else {
         let rows = scc_rows(path, &executable_path("scc")?, None)?;
-        return Ok(payload_from(rows.into_iter().map(|(file, row)| (path.join(file).to_string_lossy().into_owned(), row)).collect()));
+        return Ok(rows.into_iter().map(|(file, row)| (path.join(file).to_string_lossy().into_owned(), row)).collect());
     };
     let payload = load_or_compute(&root);
     if !payload.available {
@@ -511,11 +544,7 @@ pub fn metrics_under(path: &Path) -> Result<Payload> {
     }
     let scope = path.strip_prefix(&root).ok().and_then(Path::to_str).unwrap_or_default();
     let under = |file: &str| scope.is_empty() || file == scope || file.strip_prefix(scope).is_some_and(|rest| rest.starts_with('/'));
-    Ok(payload_from(payload.per_file.iter().filter(|(file, _)| under(file)).map(|(file, row)| (file.clone(), row.clone())).collect()))
-}
-
-pub fn language_summary(repo_root: &Path) -> Vec<LanguageRow> {
-    load_or_compute(repo_root).languages.clone()
+    Ok(payload.per_file.iter().filter(|(file, _)| under(file)).map(|(file, row)| (file.clone(), row.clone())).collect())
 }
 
 #[cfg(test)]
@@ -526,8 +555,8 @@ mod tests {
     fn summary_cache_shape_round_trips() {
         let summary = Summary {
             total_files: 2,
-            median_file_ccn: 3,
-            complexity_p95: 5,
+            median_file_ccn: Some(3),
+            complexity_p95: Some(5),
         };
 
         let bytes = serde_json::to_vec(&summary).unwrap();
@@ -584,24 +613,24 @@ mod tests {
             ),
         ]);
 
-        let payload = payload_from(per_file);
+        let counts = counted(per_file, Some(|_: &str| None));
 
-        assert_eq!(payload.summary.total_files, 3);
-        assert_eq!(payload.summary.median_file_ccn, 3);
+        assert_eq!(counts.summary.total_files, 3);
+        assert_eq!(counts.summary.median_file_ccn, Some(3));
         assert_eq!(
-            payload.languages,
+            counts.languages,
             vec![
                 LanguageRow {
                     name: "Python".to_string(),
                     count: 1,
                     code: 4,
-                    complexity: 1,
+                    complexity: Some(1),
                 },
                 LanguageRow {
                     name: "Rust".to_string(),
                     count: 2,
                     code: 32,
-                    complexity: 8,
+                    complexity: Some(8),
                 },
             ]
         );

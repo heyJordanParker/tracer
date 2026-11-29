@@ -4,9 +4,10 @@
 //! file cache and the relations index.
 //!
 //! The parts that read the relations index are the Spine, the dirty files'
-//! `imported_by` and complexity, and Layout's complexity, which reads the
-//! extraction the index build stores. Every other part runs beside the build.
+//! `imported_by` and complexity, and Layout's and Identity's complexity, which
+//! read the complexity the index build stores. Every other part runs beside the build.
 
+use crate::extraction::sharp;
 use crate::paths_match;
 use crate::session;
 use crate::git_activity::git_str;
@@ -153,9 +154,9 @@ const DIRTY_STATES: &[&str] = &["untracked", "added", "modified", "renamed"];
 pub fn run() -> Result<()> {
     let here = Path::new(".");
     let repo_root = cache::worktree_root_for(here).unwrap_or_else(|| cache::display_root(here));
-    let (sections, _) = sections(&repo_root, || Some(relations::get(&repo_root)), None);
+    let (sections, summary) = sections(&repo_root, || Some(relations::get(&repo_root)), None);
     print!("{}", sections.into_iter().map(|section| format!("{section}\n")).collect::<String>());
-    if let Some(footer) = repo_context::footer(&repo_root, None) {
+    if let Some(footer) = summary.and_then(|summary| repo_context::footer(&repo_root, &summary, None)) {
         println!("{footer}");
     }
     Ok(())
@@ -172,7 +173,7 @@ pub fn delivered(repo_root: &Path, delivery: &mut crate::session::Delivery) -> S
     use crate::session::{Kind, Offer};
     let key = repo_root.to_string_lossy();
     let limit = crate::process::warm_limit();
-    let (sections, counted) = sections(repo_root, || relations::within(repo_root, limit), Some(limit));
+    let (sections, summary) = sections(repo_root, || relations::within(repo_root, limit), Some(limit));
     let room = crate::output::budget().unwrap_or(usize::MAX);
     let sections: Vec<(String, String)> = sections
         .into_iter()
@@ -187,9 +188,8 @@ pub fn delivered(repo_root: &Path, delivery: &mut crate::session::Delivery) -> S
         Offer::New => sections.iter().collect(),
         Offer::Changed(lines) => sections.iter().filter(|(heading, _)| lines.contains_key(heading)).collect(),
     };
-    let footer = counted
-        .then(|| repo_context::footer(repo_root, Some(delivery)))
-        .flatten()
+    let footer = summary
+        .and_then(|summary| repo_context::footer(repo_root, &summary, Some(delivery)))
         .map(|line| format!("{line}\n"))
         .unwrap_or_default();
     let mut used = crate::output::width(&footer);
@@ -212,39 +212,44 @@ pub fn delivered(repo_root: &Path, delivery: &mut crate::session::Delivery) -> S
     out
 }
 
-/// The sections in order, and whether the scc count the footer reads
-/// arrived. The reads that need no relations index run on threads of their
-/// own while this thread gets the index from `index`, so a cold index holds
-/// up only the parts that read it. A part not ready by `limit` is left out
-/// and its thread ends with the process; the parts that read the index are
-/// left out without it.
+/// The sections in order, and the summary of the scc count the footer
+/// reads, when it arrived. The reads that need no relations index run on
+/// threads of their own while this thread gets the index from `index`, so a
+/// cold index holds up only the parts that read it. A part not ready by
+/// `limit` is left out and its thread ends with the process; the parts that
+/// read the index are left out without it.
 fn sections(
     repo_root: &Path,
     index: impl FnOnce() -> Option<Arc<relations::Relations>>,
     limit: Option<Instant>,
-) -> (Vec<String>, bool) {
+) -> (Vec<String>, Option<repo_context::Summary>) {
     let tracked = repo_files::tracked_files(repo_root, None).unwrap_or_default();
     let environment = background(repo_root, &tracked, |root, _| environment_section(root));
-    let identity = background(repo_root, &tracked, |root, _| identity_section(root));
+    let identity = background(repo_root, &tracked, |root, tracked| (repo_context::metrics(root), unread_sharp(root, tracked)));
     let tech_stack = background(repo_root, &tracked, |root, _| tech_stack_section(root));
     let layout = background(repo_root, &tracked, top_directories);
     let common_directories = background(repo_root, &tracked, common_directories_section);
     let git = background(repo_root, &tracked, |root, _| git_state(root));
     let rules = background(repo_root, &tracked, rules_section);
     let index = index();
-    let identity = arrived(identity, limit);
-    let counted = identity.is_some();
+    let identity = arrived(identity, limit)
+        .map(|(payload, unread)| {
+            let complexity_of = index.as_deref().map(|index| |file: &str| index.complexity(file));
+            (repo_context::counted(payload.per_file.clone(), complexity_of), unread)
+        });
+    let summary = identity.as_ref().map(|(counts, _)| counts.summary.clone());
+    let complexity = identity.as_ref().filter(|_| index.is_some()).map(|(counts, _)| &counts.complexity);
     let sections = [
         arrived(environment, limit),
-        identity,
+        identity.as_ref().map(|(counts, unread)| identity_section(&counts.languages, unread.as_deref())),
         arrived(tech_stack, limit),
-        arrived(layout, limit).map(|directories| layout_section(repo_root, &tracked, &directories, index.is_some(), limit)),
+        arrived(layout, limit).map(|directories| layout_section(&directories, complexity)),
         arrived(common_directories, limit),
         arrived(git, limit).map(|git| git_section(repo_root, git, index.as_deref(), limit)),
         arrived(rules, limit),
         index.as_deref().map(spine_section),
     ];
-    (sections.into_iter().flatten().collect(), counted)
+    (sections.into_iter().flatten().collect(), summary)
 }
 
 /// `work` on a thread of its own, its result sent once it finishes. A result
@@ -306,33 +311,35 @@ fn git_user(repo_root: &Path) -> String {
 
 // --- Section: Identity --------------------------------------------------
 
-fn identity_section(repo_root: &Path) -> String {
-    let languages = repo_context::language_summary(repo_root);
+fn identity_section(languages: &[repo_context::LanguageRow], unread: Option<&str>) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "## Identity");
+    if let Some(unread) = unread {
+        let _ = writeln!(out, "{unread}");
+    }
     if languages.is_empty() {
         let _ = writeln!(out, "  (scc unavailable or empty result)");
         return out;
     }
     let total_loc: i64 = languages.iter().map(|language| language.code).sum();
-    let mut sorted = languages.clone();
+    let mut sorted = languages.to_vec();
     sorted.sort_by(|a, b| b.code.cmp(&a.code));
 
     let _ = writeln!(out, "  Lines of code: {total_loc}");
     let _ = writeln!(out, "  Languages:");
     for lang in sorted.iter().take(PRIMER_LANGUAGE_LIMIT) {
-        let facts = serde_json::json!({
-            "files": lang.count,
-            "lines_of_code": lang.code,
-            "cyclomatic_complexity": lang.complexity,
-        });
-        let _ = writeln!(out, "    {:<20} {}", lang.name, crate::yamlfmt::flow(&facts, false));
+        let _ = writeln!(out, "    {:<20} {}", lang.name, crate::yamlfmt::flow(&lang.facts(), false));
     }
     let extra = sorted.len() as i64 - PRIMER_LANGUAGE_LIMIT as i64;
     if extra > 0 {
         let _ = writeln!(out, "    … {extra} more languages");
     }
     out
+}
+
+fn unread_sharp(repo_root: &Path, tracked: &[String]) -> Option<String> {
+    let holds_sharp = tracked.iter().any(|path| sharp::reads(path));
+    holds_sharp.then(|| sharp::notice(repo_root)).flatten().map(|notice| format!("  {}", notice.trim_end()))
 }
 
 // --- Section: Tech Stack ------------------------------------------------
@@ -413,17 +420,10 @@ fn top_directories(repo_root: &Path, tracked: &[String]) -> BTreeMap<String, Top
     by_top
 }
 
-/// Layout, with each directory's complexity summed from the extraction the
-/// relations index stored when `indexed`. The column is left out without the
-/// index, and when a file the index has not extracted yet would need
-/// extracting after `limit`.
-fn layout_section(
-    repo_root: &Path,
-    tracked: &[String],
-    by_top: &BTreeMap<String, TopDirectory>,
-    indexed: bool,
-    limit: Option<Instant>,
-) -> String {
+/// Layout, with each directory's complexity summed from `complexity`, each
+/// file's as `stats` counts it. A directory none of whose files has a known
+/// complexity carries none, and the column is left out without the index.
+fn layout_section(by_top: &BTreeMap<String, TopDirectory>, complexity: Option<&BTreeMap<String, i64>>) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "## Layout");
     if by_top.is_empty() {
@@ -431,7 +431,12 @@ fn layout_section(
         return out;
     }
 
-    let complexity = indexed.then(|| directory_complexity(repo_root, tracked, by_top, limit)).flatten();
+    let mut by_directory: HashMap<&str, i64> = HashMap::new();
+    for (file, known) in complexity.into_iter().flatten() {
+        if let Some((head, _)) = file.split_once('/') {
+            *by_directory.entry(head).or_default() += known;
+        }
+    }
 
     // Case-insensitive sort by lowercased key.
     let mut names: Vec<&String> = by_top.keys().collect();
@@ -441,8 +446,8 @@ fn layout_section(
         let TopDirectory { files, last_commit, uncommitted } = &by_top[name];
         let mut facts = Map::new();
         facts.insert("files".into(), (*files).into());
-        if let Some(complexity) = &complexity {
-            facts.insert("cyclomatic_complexity".into(), complexity.get(name.as_str()).copied().unwrap_or(0).into());
+        if let Some(known) = by_directory.get(name.as_str()) {
+            facts.insert("cyclomatic_complexity".into(), (*known).into());
         }
         if let Some(last_commit) = last_commit {
             facts.insert("last_commit".into(), last_commit.clone().into());
@@ -455,35 +460,6 @@ fn layout_section(
     out
 }
 
-/// Each top-level directory's summed complexity, `None` when a source file
-/// would need extracting after `limit`.
-fn directory_complexity<'a>(
-    repo_root: &Path,
-    tracked: &[String],
-    by_top: &'a BTreeMap<String, TopDirectory>,
-    limit: Option<Instant>,
-) -> Option<HashMap<&'a str, i64>> {
-    let source_exts: std::collections::HashSet<&str> = crate::extraction::supported_extensions().iter().copied().collect();
-    let mut complexity: HashMap<&str, i64> = HashMap::new();
-    for chunk in tracked.chunks(file_facts::RESOLVE_CHUNK) {
-        let source: Vec<PathBuf> = chunk
-            .iter()
-            .filter(|rel| {
-                Path::new(rel)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| source_exts.contains(extension.to_lowercase().as_str()))
-            })
-            .map(|rel| repo_root.join(rel))
-            .collect();
-        for (rel, fact) in file_facts::extracted_within(&source, repo_root, limit)? {
-            if let Some((name, _)) = rel.split_once('/').and_then(|(head, _)| by_top.get_key_value(head)) {
-                *complexity.entry(name.as_str()).or_default() += fact.cyclomatic_complexity_total;
-            }
-        }
-    }
-    Some(complexity)
-}
 
 // --- Section: Common Directories ---------------------------------------
 

@@ -190,6 +190,7 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                         annotations: java_annotations(n, source),
                         self_type: None,
                         module_file: None,
+                        namespace: None,
                         supertypes: Vec::new(),
                         returned_class: None,
                         visibility: visibility(n, source, in_interface),
@@ -244,6 +245,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                                 .child_by_field_name("object")
                                 .and_then(|object| object.utf8_text(source).ok())
                                 .map(str::to_string),
+                            target: None,
                         });
                     }
                 }
@@ -257,6 +259,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                             line,
                             shape: RefShape::Static,
                             receiver: Some(name),
+                            target: None,
                         });
                     }
                 }
@@ -294,6 +297,7 @@ fn push_type(node: Node, source: &[u8], out: &mut Vec<Reference>) {
                         line: n.start_position().row as i64 + 1,
                         shape: RefShape::Static,
                         receiver: Some(name.to_string()),
+                        target: None,
                     });
                 }
             }
@@ -304,6 +308,7 @@ fn push_type(node: Node, source: &[u8], out: &mut Vec<Reference>) {
                         line: n.start_position().row as i64 + 1,
                         shape: RefShape::Static,
                         receiver: Some(name),
+                        target: None,
                     });
                 }
             }

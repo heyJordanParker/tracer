@@ -76,7 +76,7 @@ Or install it on your `PATH` from php-sharp's GitHub releases:
 curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/heyJordanParker/php-sharp/master/sharp/mago/scripts/install.sh | bash
 ```
 
-`mago self-update` moves an installed `mago` to the latest release. tracer reads `.sharp` files with the `mago` of PHP# 0.8.1 or later, which has `mago outline`, and `trace doctor` names an older one. Without `mago`, or with an older one, a `.sharp` file prints its lines with no declarations, and every other command answers as usual.
+`mago self-update` moves an installed `mago` to the latest release. tracer reads `.sharp` files with the `mago` of PHP# 0.8.1 or later, which has `mago outline`, and `trace doctor` names an older one. Without `mago`, or with an older one, a `.sharp` file prints its lines with no declarations and no complexity, the answer ends with a `mago:` line naming the install or update command, and every other command answers as usual.
 
 ## Check the install
 

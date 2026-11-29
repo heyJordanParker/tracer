@@ -156,11 +156,11 @@ pub fn innermost(spans: impl IntoIterator<Item = (i64, i64)>, line: i64) -> Opti
 /// trait, read the way a call's receiver is read. `module_file` is a Rust
 /// `mod` item's `#[path]` value. `supertypes` are the types a PHP class,
 /// interface, trait, or enum names after `extends` and `implements` and in
-/// its body's trait `use`, each by its last segment, nearest first: its
-/// traits, then its parent, then its interfaces. `returned_class` is the
-/// class a PHP or PHP# function states it returns, which a member call on its
-/// result resolves against: its last segment, or its full name in PHP's form,
-/// `App\Http\Response`, when the extractor reads it qualified.
+/// its body's trait `use`, each by its full name in PHP's form, nearest
+/// first: its traits, then its parent, then its interfaces. `returned_class`
+/// is the class a PHP or PHP# function states it returns, which a member call
+/// on its result resolves against: its last segment, or its full name in
+/// PHP's form, `App\Http\Response`, when the extractor reads it qualified.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Declaration {
     pub name: String,
@@ -177,12 +177,24 @@ pub struct Declaration {
     pub self_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supertypes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned_class: Option<String>,
     #[serde(default)]
     pub visibility: Visibility,
+}
+
+impl Declaration {
+    pub fn full_name(&self) -> String {
+        [self.namespace.as_deref(), self.container.as_deref(), Some(self.name.as_str())]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<&str>>()
+            .join("\\")
+    }
 }
 
 /// Lines `first` through `last` of `source`, 1-based, without the
@@ -468,6 +480,8 @@ pub struct Reference {
     pub line: i64,
     pub shape: RefShape,
     pub receiver: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -553,7 +567,7 @@ impl Reader {
 pub fn reader(path: &Path) -> Option<Reader> {
     let path_text = path.to_string_lossy();
     if sharp::reads(&path_text) {
-        sharp::mago(path)
+        sharp::mago(path).and_then(Result::ok)
     } else if reads_through_ctags(&path_text) {
         ctags_binary().cloned()
     } else {
@@ -604,18 +618,27 @@ pub enum Extraction {
     Unsupported,
     /// The file's reader, `ctags` or `mago outline`, exited with an error,
     /// ran past its time limit, or printed what it could not read. The
-    /// failure is already reported; it is stored with the file's facts, so
-    /// the same content is never retried and every later answer names it
-    /// again.
+    /// failure is already reported; unless it is temporary, it is stored
+    /// with the file's facts, so the same content is never retried and every
+    /// later answer names it again.
     Failed(Failure),
     Extracted(ExtractionResult),
 }
 
 /// Why a file's reader gave it no declarations. Stored with the file's
-/// `reader`, it holds only while that build reads the file.
+/// `reader` unless it is temporary, it holds only while that build reads the
+/// file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Failure {
     pub reason: String,
+    #[serde(skip)]
+    pub temporary: bool,
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Failure {
+        Failure { reason, temporary: false }
+    }
 }
 
 /// Dispatch to the per-language extractor: a language with a tree-sitter
@@ -638,16 +661,16 @@ pub fn extract(source: &[u8], path: &str) -> Extraction {
 }
 
 /// The declarations of a file no tree-sitter extractor reads, beside the
-/// per-function complexity its reader gives: `mago outline` reads a
-/// `.sharp` file and gives both, and `ctags` reads any other language it
-/// maps and gives no complexity.
-pub fn extract_without_grammar(source: &[u8], path: &str) -> (Extraction, Vec<crate::ccn::FunctionFact>) {
+/// per-function complexity its reader gives, `None` when it read none:
+/// `mago outline` reads a `.sharp` file and gives both, and `ctags` reads
+/// any other language it maps and gives no complexity.
+pub fn extract_without_grammar(source: &[u8], path: &str) -> (Extraction, Option<Vec<crate::ccn::FunctionFact>>) {
     if sharp::reads(path) {
         return sharp::extract(source, path);
     }
     match Path::new(path).extension().and_then(|e| e.to_str()).map(str::to_lowercase) {
-        Some(ext) => (ctags_extract(source, path, &ext), Vec::new()),
-        None => (Extraction::Unsupported, Vec::new()),
+        Some(ext) => (ctags_extract(source, path, &ext), None),
+        None => (Extraction::Unsupported, None),
     }
 }
 
@@ -926,7 +949,7 @@ fn list_ctags_maps() -> Result<HashMap<String, String>, String> {
 fn ctags_extract(source: &[u8], path: &str, extension: &str) -> Extraction {
     let map = ctags_map(Path::new(path));
     if let Some(failure) = &map.failure {
-        return Extraction::Failed(Failure { reason: failure.clone() });
+        return Extraction::Failed(failure.clone().into());
     }
     let (Some(language), Some(root)) = (map.extensions.get(extension), crate::cache::worktree_root_for(Path::new(path)))
     else {
@@ -938,7 +961,7 @@ fn ctags_extract(source: &[u8], path: &str, extension: &str) -> Extraction {
         Ok(result) => Extraction::Extracted(result),
         Err(reason) => {
             report_failure(&crate::cache::relative_to_root(Path::new(path), &root), &reason);
-            Extraction::Failed(Failure { reason })
+            Extraction::Failed(reason.into())
         }
     }
 }
@@ -1018,6 +1041,7 @@ fn ctags_declarations(source: &[u8], language: &str, tags: &str) -> Option<Extra
             annotations: Vec::new(),
             self_type: None,
             module_file: None,
+            namespace: None,
             supertypes: Vec::new(),
             returned_class: None,
             visibility,

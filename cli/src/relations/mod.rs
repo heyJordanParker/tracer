@@ -75,18 +75,27 @@ type ModuleRows = (Vec<extraction::Import>, Vec<InlineModule>, Vec<DeclaredType>
 /// the attribute names.
 type ModuleFile = (String, String);
 
-/// A type a PHP file declares, with each type it inherits from by its last
-/// segment, nearest first, and whether a `use` of the file binds that name.
-type Inherits = (String, Vec<(String, bool)>);
+/// A type a PHP file declares, its kind, `trait` for a trait, and each type it
+/// inherits from, both by full name, nearest first, and whether a `use` of the
+/// file binds its last segment.
+type Inherits = (String, String, Vec<(String, bool)>);
 
 /// One [`Built`] as the edges entry stores it, at its file's position in the
 /// file table: its key, language, annotation counts, `#[path]` modules, the
-/// PHP types it declares with what each inherits from, and its reader.
-type StoredBuilt = (String, Option<String>, Vec<(u32, u32)>, Vec<ModuleFile>, Vec<Inherits>, Option<extraction::Reader>);
+/// PHP types it declares with what each inherits from, its reader, and its
+/// complexity.
+type StoredBuilt = (String, Option<String>, Vec<(u32, u32)>, Vec<ModuleFile>, Vec<Inherits>, Option<extraction::Reader>, Option<i64>);
 
 /// [`StoredBuilt`] borrowed for a save.
-type BuiltEntry<'a> =
-    (&'a str, Option<&'a str>, &'a [(u32, u32)], &'a [ModuleFile], &'a [Inherits], Option<&'a extraction::Reader>);
+type BuiltEntry<'a> = (
+    &'a str,
+    Option<&'a str>,
+    &'a [(u32, u32)],
+    &'a [ModuleFile],
+    &'a [Inherits],
+    Option<&'a extraction::Reader>,
+    Option<i64>,
+);
 
 /// The stored index: the two inversions plus the provenance that makes an
 /// incremental update possible.
@@ -134,6 +143,7 @@ struct Built {
     module_files: Vec<ModuleFile>,
     inherits: Vec<Inherits>,
     reader: Option<extraction::Reader>,
+    complexity: Option<i64>,
 }
 
 /// One directory's place in the import graph, counted over its direct files.
@@ -292,6 +302,10 @@ impl Relations {
         self.built_from
             .get(path)
             .and_then(|built| built.language.as_deref())
+    }
+
+    pub fn complexity(&self, path: &str) -> Option<i64> {
+        self.built_from.get(path).and_then(|built| built.complexity)
     }
 
     /// How many distinct names the index carries.

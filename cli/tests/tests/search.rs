@@ -41,13 +41,13 @@ fn grep_enrichment_complexity_equals_info_for_the_same_file() {
     );
     assert_eq!(
         rc["median_file_ccn"].as_i64().unwrap(),
-        0,
+        2,
         "repo_context: {}",
         gv
     );
     assert_eq!(
         rc["complexity_p95"].as_i64().unwrap(),
-        1,
+        3,
         "repo_context: {}",
         gv
     );

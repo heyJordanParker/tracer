@@ -235,6 +235,7 @@ impl Relations {
                     .unwrap_or_default(),
                 inherits: facts.extraction.as_ref().map(inherits).unwrap_or_default(),
                 reader: facts.reader.clone(),
+                complexity: facts.complexity_known.then_some(facts.cyclomatic_complexity_total),
             },
         );
         let extraction = match &facts.extraction {
@@ -369,6 +370,7 @@ impl Relations {
                         b.module_files.as_slice(),
                         b.inherits.as_slice(),
                         b.reader.as_ref(),
+                        b.complexity,
                     )
                 })
                 .collect(),
@@ -394,7 +396,7 @@ impl Relations {
             cargo_manifests: stored.cargo_manifests,
             ..Default::default()
         };
-        for (i, (key, language, annotations, module_files, inherits, reader)) in stored.built.into_iter().enumerate() {
+        for (i, (key, language, annotations, module_files, inherits, reader, complexity)) in stored.built.into_iter().enumerate() {
             let file = Arc::clone(out.files.get(i)?);
             out.built_from.insert(
                 file,
@@ -405,6 +407,7 @@ impl Relations {
                     module_files,
                     inherits,
                     reader,
+                    complexity,
                 },
             );
         }
@@ -1019,27 +1022,36 @@ fn module_files(path: &str, extraction: &ExtractionResult) -> Vec<ModuleFile> {
         .collect()
 }
 
-/// Each class, interface, trait, and enum a PHP file declares that inherits
-/// from another type, with each type it names and whether a `use` of the
-/// file binds that name.
+/// Each class, interface, trait, and enum a PHP file declares, with its kind
+/// and each type it names and whether a `use` of the file binds that name.
 fn inherits(extraction: &ExtractionResult) -> Vec<Inherits> {
+    let php = resolves_as(Some(&extraction.language)) == Some("php");
     extraction
         .declarations
         .iter()
-        .filter(|declaration| declaration.container.is_none() && !declaration.supertypes.is_empty())
+        .filter(|declaration| {
+            php && declaration.container.is_none() && matches!(declaration.kind.as_str(), "class" | "interface" | "enum")
+        })
         .map(|declaration| {
+            let offset = declaration.line - declaration.header_line;
+            let kind = if extraction::modifiers(&declaration.header, offset, &declaration.name).contains(&"trait") {
+                "trait"
+            } else {
+                declaration.kind.as_str()
+            };
             let supertypes = declaration
                 .supertypes
                 .iter()
                 .map(|supertype| {
+                    let named = supertype.rsplit('\\').next().unwrap_or(supertype);
                     let bound = extraction
                         .imports
                         .iter()
-                        .any(|import| import.binding().is_some_and(|binding| binding.eq_ignore_ascii_case(supertype)));
+                        .any(|import| import.binding().is_some_and(|binding| binding.eq_ignore_ascii_case(named)));
                     (supertype.clone(), bound)
                 })
                 .collect();
-            (declaration.name.clone(), supertypes)
+            (declaration.full_name(), kind.to_string(), supertypes)
         })
         .collect()
 }

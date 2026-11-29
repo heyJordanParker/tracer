@@ -222,6 +222,7 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                         annotations: Vec::new(),
                         self_type: None,
                         module_file: None,
+                        namespace: None,
                         supertypes: Vec::new(),
                         returned_class: None,
                         visibility: Visibility::Unknown,
@@ -273,6 +274,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                             receiver: receiver
                                 .and_then(|receiver| receiver.utf8_text(source).ok())
                                 .map(str::to_string),
+                            target: None,
                         });
                     }
                 }

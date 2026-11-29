@@ -141,21 +141,96 @@ fn stated_import(module: &str, named: &str, line: i64) -> extraction::Import {
 pub(super) struct Ancestry<'r> {
     relations: &'r Relations,
     modules: &'r ModulePaths<'r>,
-    declared: HashMap<String, Vec<(&'r str, &'r [(String, bool)])>>,
+    declared: HashMap<String, Vec<DeclaredType<'r>>>,
 }
+
+type DeclaredType<'r> = (&'r str, &'r str, &'r str, &'r [(String, bool)]);
 
 impl<'r> Ancestry<'r> {
     pub(super) fn new(relations: &'r Relations, modules: &'r ModulePaths<'r>) -> Self {
-        let mut declared: HashMap<String, Vec<(&'r str, &'r [(String, bool)])>> = HashMap::new();
+        let mut declared: HashMap<String, Vec<DeclaredType<'r>>> = HashMap::new();
         for (file, built) in &relations.built_from {
-            for (name, supertypes) in &built.inherits {
+            for (full_name, kind, supertypes) in &built.inherits {
                 declared
-                    .entry(name.to_ascii_lowercase())
+                    .entry(last_segment(full_name).to_ascii_lowercase())
                     .or_default()
-                    .push((&**file, supertypes.as_slice()));
+                    .push((&**file, full_name.as_str(), kind.as_str(), supertypes.as_slice()));
             }
         }
         Ancestry { relations, modules, declared }
+    }
+
+    pub(super) fn declaring_member<'c>(&self, target: &str, candidates: &[&'c Candidate]) -> Vec<&'c Candidate> {
+        let named = |full_name: &str| -> Vec<&'c Candidate> {
+            let declared: Vec<(&'c Candidate, String)> = candidates
+                .iter()
+                .filter(|candidate| candidate.language.as_deref() == Some("php"))
+                .map(|candidate| (*candidate, candidate.declaration.full_name()))
+                .filter(|(_, declared)| declared.eq_ignore_ascii_case(full_name))
+                .collect();
+            let exact: Vec<&'c Candidate> =
+                declared.iter().filter(|(_, declared)| declared == full_name).map(|(candidate, _)| *candidate).collect();
+            if exact.is_empty() { declared.into_iter().map(|(candidate, _)| candidate).collect() } else { exact }
+        };
+        let declared = named(target);
+        let Some((class, member)) = target.rsplit_once('\\').filter(|_| declared.is_empty()) else {
+            return declared;
+        };
+        let mut seen = HashSet::from([class.to_ascii_lowercase()]);
+        let search = |start: Vec<&'r str>, seen: &mut HashSet<String>| -> Vec<&'c Candidate> {
+            let mut stack: Vec<&'r str> = start.into_iter().rev().collect();
+            while let Some(at) = stack.pop() {
+                if !seen.insert(at.to_ascii_lowercase()) {
+                    continue;
+                }
+                let inherited = named(&format!("{at}\\{member}"));
+                if !inherited.is_empty() {
+                    return inherited;
+                }
+                stack.extend(self.supertypes_named(at).into_iter().rev().map(|(supertype, _)| supertype));
+            }
+            Vec::new()
+        };
+        let mut interfaces: Vec<&'r str> = Vec::new();
+        let mut class: Option<&str> = Some(class);
+        while let Some(at) = class.take() {
+            let supertypes = self.supertypes_named(at);
+            let of_kind =
+                |wanted: &str| supertypes.iter().filter(|(_, kind)| *kind == wanted).map(|(supertype, _)| *supertype).collect();
+            let from_traits = search(of_kind("trait"), &mut seen);
+            if !from_traits.is_empty() {
+                return from_traits;
+            }
+            interfaces.extend(of_kind("interface"));
+            class = supertypes
+                .iter()
+                .find(|(_, kind)| !matches!(*kind, "trait" | "interface"))
+                .map(|(parent, _)| *parent)
+                .filter(|parent| seen.insert(parent.to_ascii_lowercase()));
+            let from_parent = class.map(|parent| named(&format!("{parent}\\{member}"))).unwrap_or_default();
+            if !from_parent.is_empty() {
+                return from_parent;
+            }
+        }
+        search(interfaces, &mut seen)
+    }
+
+    fn supertypes_named(&self, full_name: &str) -> Vec<(&'r str, &'r str)> {
+        self.types_named(full_name)
+            .flat_map(|(_, _, _, supertypes)| supertypes.iter())
+            .filter_map(|(supertype, _)| {
+                let kind = self.types_named(supertype).map(|(_, _, kind, _)| *kind).next()?;
+                Some((supertype.as_str(), kind))
+            })
+            .collect()
+    }
+
+    fn types_named<'s>(&'s self, full_name: &'s str) -> impl Iterator<Item = &'s DeclaredType<'r>> {
+        self.declared
+            .get(&last_segment(full_name).to_ascii_lowercase())
+            .into_iter()
+            .flatten()
+            .filter(move |(_, declared, _, _)| declared.eq_ignore_ascii_case(full_name))
     }
 
     /// The files that declare the type `file` names `supertype`: the ones it
@@ -187,9 +262,9 @@ impl<'r> Ancestry<'r> {
             .get(&class.to_ascii_lowercase())
             .into_iter()
             .flatten()
-            .filter(|(declared, _)| keep(declared))
-            .flat_map(|&(declared, supertypes)| {
-                supertypes.iter().map(move |(supertype, bound)| (declared, supertype.as_str(), *bound))
+            .filter(|(declared, _, _, _)| keep(declared))
+            .flat_map(|&(declared, _, _, supertypes)| {
+                supertypes.iter().map(move |(supertype, bound)| (declared, last_segment(supertype), *bound))
             })
             .collect();
         written.reverse();
@@ -337,6 +412,10 @@ pub(super) fn overrides<'c>(
         })
         .map(|(candidate, _)| *candidate)
         .collect()
+}
+
+fn last_segment(full_name: &str) -> &str {
+    full_name.rsplit('\\').next().unwrap_or(full_name)
 }
 
 /// Whether `class` declares a method among `candidates`.

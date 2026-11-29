@@ -31,7 +31,7 @@ impl Entry {
         let facts = self.facts.as_ref();
         (
             -(facts.and_then(|f| f.imported_by).unwrap_or(0) as i64),
-            -facts.map(|f| f.cyclomatic_complexity).unwrap_or(0),
+            -facts.and_then(|f| f.cyclomatic_complexity).unwrap_or(0),
             state_rank(&self.state),
             &self.path,
         )

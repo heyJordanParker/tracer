@@ -18,8 +18,10 @@ use std::path::Path;
 pub struct Facts {
     pub file: String,
     pub lines: i64,
-    pub cyclomatic_complexity: i64,
-    pub complexity_rank: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cyclomatic_complexity: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub complexity_rank: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imported_by: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -55,8 +57,8 @@ impl Facts {
         Facts {
             file: facts.path.clone(),
             lines: facts.loc,
-            cyclomatic_complexity: facts.cyclomatic_complexity_total,
-            complexity_rank: facts.rank.clone(),
+            cyclomatic_complexity: facts.complexity_known.then_some(facts.cyclomatic_complexity_total),
+            complexity_rank: facts.complexity_known.then(|| facts.rank.clone()),
             imported_by: graph.map(|graph| graph.imported_by),
             imports: graph.map(|graph| graph.imports),
             git: Git {
@@ -107,7 +109,9 @@ impl Facts {
         if let Some(imported_by) = self.imported_by {
             map.insert("imported_by".into(), imported_by.into());
         }
-        map.insert("cyclomatic_complexity".into(), self.cyclomatic_complexity.into());
+        if let Some(complexity) = self.cyclomatic_complexity {
+            map.insert("cyclomatic_complexity".into(), complexity.into());
+        }
         map.insert("lines".into(), self.lines.into());
         if self.git.status != "unmodified" {
             map.insert("git".into(), self.git.status.clone().into());
@@ -312,6 +316,7 @@ mod tests {
             cyclomatic_complexity_total: 0,
             cyclomatic_complexity_max: 0,
             rank: "low".into(),
+            complexity_known: true,
             functions: Vec::new(),
             extraction: None,
             last_modified: Some("2023-11-14".into()),

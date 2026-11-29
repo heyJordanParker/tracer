@@ -84,7 +84,7 @@ thread_local! {
 
 /// The characters text output fits in; `None` when unbounded.
 pub fn budget() -> Option<usize> {
-    let room = index_state_room();
+    let room = left_out_room();
     let (share, opened) = SHARE
         .with(std::cell::Cell::get)
         .unwrap_or_else(|| (BUDGET.get().copied().unwrap_or(Some(DEFAULT_BUDGET)), 0));
@@ -92,7 +92,7 @@ pub fn budget() -> Option<usize> {
 }
 
 pub fn within<T>(share: Option<usize>, run: impl FnOnce() -> T) -> T {
-    let before = SHARE.with(|cell| cell.replace(Some((share, index_state_room()))));
+    let before = SHARE.with(|cell| cell.replace(Some((share, left_out_room()))));
     let out = run();
     SHARE.with(|cell| cell.set(before));
     out
@@ -287,7 +287,7 @@ pub fn guard(as_json: bool, filter: Option<&str>) -> Result<()> {
 /// the `--filter`/`--json` combination, then run the command with the sink
 /// it emits through. The guard runs first, so a misuse fails fast with no
 /// stray output. A JSON document is whole, so it waits for every index;
-/// text output ends with the notice of an index part the command left out.
+/// text output ends with the notices of what the command left out.
 pub fn run_streamed(
     as_json: bool,
     filter: Option<&str>,
@@ -301,7 +301,7 @@ pub fn run_streamed(
     }
     command(&sink)?;
     let mut delivery = crate::session::Delivery::default();
-    print!("{}", index_state(&mut delivery));
+    print!("{}", left_out(&mut delivery));
     std::io::stdout().flush()?;
     delivery.commit();
     Ok(())
@@ -329,25 +329,35 @@ pub fn trim_marker(file: &str, flags: &str, last_line: usize, selection_end: usi
     )
 }
 
-/// The `IndexState` notice, once per agent context, for each repository
-/// this call left relations out of. It names `trace cache build`, which
-/// finishes the index for an agent that only ever sees hooks.
-pub fn index_state(delivery: &mut crate::session::Delivery) -> String {
-    crate::relations::left_out_roots()
-        .iter()
-        .filter_map(|root| {
-            let line = crate::relations::notice(root);
-            let offer = delivery.offer(crate::session::Kind::IndexState, &root.to_string_lossy(), &serde_json::json!(line));
+/// The notices of what this call left out, each once per agent context: the
+/// `IndexState` of each repository it left relations out of, naming `trace
+/// cache build`, which finishes the index for an agent that only ever sees
+/// hooks, and the `ReaderState` of each repository whose `.sharp` files it
+/// showed unread, naming how to install `mago`.
+pub fn left_out(delivery: &mut crate::session::Delivery) -> String {
+    notices()
+        .into_iter()
+        .filter_map(|(kind, root, line)| {
+            let offer = delivery.offer(kind, &root.to_string_lossy(), &serde_json::json!(line));
             (!matches!(offer, crate::session::Offer::Same)).then_some(line)
         })
         .collect()
 }
 
-fn index_state_room() -> usize {
-    crate::relations::left_out_roots()
-        .iter()
-        .map(|root| width(&crate::relations::notice(root)))
-        .sum()
+fn notices() -> Vec<(crate::session::Kind, std::path::PathBuf, String)> {
+    let relations = crate::relations::left_out_roots().into_iter().map(|root| {
+        let line = crate::relations::notice(&root);
+        (crate::session::Kind::IndexState, root, line)
+    });
+    let sharp = crate::extraction::sharp::unread_roots().into_iter().filter_map(|root| {
+        let line = crate::extraction::sharp::notice(&root)?;
+        Some((crate::session::Kind::ReaderState, root, line))
+    });
+    relations.chain(sharp).collect()
+}
+
+fn left_out_room() -> usize {
+    notices().iter().map(|(_, _, line)| width(line)).sum()
 }
 
 /// The lifecycle for a command whose result is one `Value`. `Value` is

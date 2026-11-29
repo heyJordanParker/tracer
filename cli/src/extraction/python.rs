@@ -272,6 +272,7 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                             annotations: python_annotations(n, source),
                             self_type: None,
                             module_file: None,
+                            namespace: None,
                             supertypes: Vec::new(),
                             returned_class: None,
                             visibility: Visibility::Unknown,
@@ -419,6 +420,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                         line,
                         shape,
                         receiver,
+                        target: None,
                     });
                 }
             }

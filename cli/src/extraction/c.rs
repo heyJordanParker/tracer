@@ -162,6 +162,7 @@ fn declaration(node: Node, name: Node, source: &[u8], kind: &str, container: Opt
         annotations: Vec::new(),
         self_type: None,
         module_file: None,
+        namespace: None,
         supertypes: Vec::new(),
         returned_class: None,
         visibility,
@@ -215,6 +216,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                         line,
                         shape,
                         receiver: None,
+                        target: None,
                     });
                 }
             }

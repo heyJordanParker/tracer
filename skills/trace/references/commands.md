@@ -58,7 +58,7 @@ The missing path is named on stderr, every other path still answers, and the com
 
 IF stderr says `ctags failed` or `mago outline failed`:
 ### Treat the named file's declarations as missing
-`mago outline` reads `.sharp`, `universal-ctags` what tree-sitter can't. The answer lacks the failed file's declarations, the rest still answer, and the command exits 2. A failed batch, `on <n> files`, is retried per file. A `.sharp` file gets no declarations and no failure when no `mago` has `outline`. `trace doctor` checks both.
+`mago outline` reads `.sharp`, `universal-ctags` what tree-sitter can't. The failed file has no declarations, the rest answer, and trace exits 2. A batch `on <n> files` is retried per file, one that says to run it again next call. Without `mago outline`, `.sharp` gets no rows, complexity, or failure; a `mago:` line ends it.
 
 ## 2. Know each command's edge cases
 
@@ -83,7 +83,7 @@ IF a search backend fails to run:
 
 IF asking who calls a property:
 ### Run `trace defines` instead
-`callers` and `usages` on a property exit 2 with `a property has readers, not callers; tracer does not extract reads`.
+`usages` on a property, and `callers` on one no PHP# call targets, exit 2 with `a property has readers, not callers…`.
 
 ## 3. Use `trace docs` correctly
 

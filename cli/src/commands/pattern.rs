@@ -330,7 +330,7 @@ pub fn run(pattern: &str, language: &str, paths: &[String], as_json: bool, sink:
             let (enriched, files, surfaces) = matches::enrich(&matches, &search_root, None, None);
             (enriched, files, surfaces, signpost)
         },
-        || if as_json { repo_context::repo_context(&abs) } else { Value::Null },
+        || if as_json { repo_context::repo_context(&super::repo_counts(&abs).summary) } else { Value::Null },
     );
 
     if !as_json {

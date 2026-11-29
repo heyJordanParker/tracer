@@ -593,7 +593,7 @@ pub fn run(
             let (enriched, files, surfaces) = enriched(&groups, revision);
             (enriched, files, surfaces, signpost)
         },
-        || if as_json { repo_context::repo_context(&abs) } else { Value::Null },
+        || if as_json { repo_context::repo_context(&super::repo_counts(&abs).summary) } else { Value::Null },
     );
 
     let nested: Vec<String> = if enriched.is_empty() {

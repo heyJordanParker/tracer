@@ -162,19 +162,26 @@ pub fn run(symbol: &str, limit: usize, as_json: bool) -> Result<Value> {
     if declarations.is_empty() && modules.is_empty() {
         return Err(crate::process::fail(2, crate::output::not_declared(symbol, &repo_root)));
     }
-    if !declarations.is_empty()
-        && declarations
-            .iter()
-            .all(|declaration| declaration.declaration.kind == "property")
-    {
-        return Err(crate::process::fail(2, "a property has readers, not callers; tracer does not extract reads"));
-    }
 
     let sites = if declarations.is_empty() {
         Vec::new()
     } else {
         crate::timing::phase("use_sites", || relations::use_sites(&index, &candidates, None)).concat()
     };
+    let targeted: HashSet<(&str, &str, i64)> = sites
+        .iter()
+        .map(|site| (site.target_file.as_str(), site.target.name.as_str(), site.target.line))
+        .collect();
+    let declarations: Vec<&relations::Candidate> = declarations
+        .into_iter()
+        .filter(|declaration| {
+            declaration.declaration.kind != "property"
+                || targeted.contains(&(declaration.file.as_str(), declaration.declaration.name.as_str(), declaration.declaration.line))
+        })
+        .collect();
+    if declarations.is_empty() && modules.is_empty() {
+        return Err(crate::process::fail(2, "a property has readers, not callers; tracer does not extract reads"));
+    }
     let declared: HashMap<(&str, &str, i64), usize> = declarations
         .iter()
         .enumerate()

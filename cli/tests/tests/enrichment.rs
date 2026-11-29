@@ -1551,7 +1551,7 @@ fn info_file_json_reports_complexity_and_graph_fields() {
     // repo_context over the fixed 7-entry fixture tree is deterministic.
     assert_eq!(
         v["repo"],
-        serde_json::json!({"total_files": 7, "median_file_ccn": 0, "complexity_p95": 1}),
+        serde_json::json!({"total_files": 7, "median_file_ccn": 2, "complexity_p95": 3}),
         "info file repo context must be exact for the known fixture: {}",
         v["repo"]
     );
@@ -1622,7 +1622,7 @@ fn info_directory_aggregates_files() {
     }
     assert_eq!(
         v["repo"],
-        serde_json::json!({"total_files": 7, "median_file_ccn": 0, "complexity_p95": 1}),
+        serde_json::json!({"total_files": 7, "median_file_ccn": 2, "complexity_p95": 3}),
         "info directory repo context must be exact: {}",
         v["repo"]
     );
@@ -1961,11 +1961,11 @@ fn tree_json_carries_repo_context_and_ranks() {
         "tree rows must be the exact four-file fixture set: {}",
         v["results"]
     );
-    // The repo context over the whole 7-entry fixture tree: median CCN 0,
-    // p95 1 — deterministic for this fixed source.
+    // The repo context over the whole 7-entry fixture tree: median CCN 2,
+    // p95 3, the numbers `stats` gives for this fixed source.
     assert_eq!(
         v["repo"],
-        serde_json::json!({"total_files": 7, "median_file_ccn": 0, "complexity_p95": 1}),
+        serde_json::json!({"total_files": 7, "median_file_ccn": 2, "complexity_p95": 3}),
         "tree repo context must be exact for the known fixture: {}",
         v["repo"]
     );
@@ -2040,8 +2040,8 @@ fn tree_keeps_every_fact_beyond_one_resolve_chunk() {
     );
     assert_eq!(files.len(), 513, "every tree row must retain its facts");
     assert_eq!(v["repo"]["total_files"], 513);
-    assert_eq!(v["repo"]["median_file_ccn"], 0);
-    assert_eq!(v["repo"]["complexity_p95"], 0);
+    assert_eq!(v["repo"]["median_file_ccn"], 1);
+    assert_eq!(v["repo"]["complexity_p95"], 1);
 
     for (index, row) in rows.iter().enumerate() {
         let path = format!("file_{index:03}.py");
@@ -2472,8 +2472,8 @@ fn stats_json_has_distribution_and_languages() {
     let r = f.trace(&["stats", ".", "--json"]);
     r.ok();
     let v = r.view();
-    // standard_repo() commits exactly 7 files; scc's per-language counts,
-    // loc and complexity over that fixed tree are deterministic.
+    // standard_repo() commits exactly 7 files; scc's per-language counts and
+    // loc, and each file's complexity as `info` shows it, are deterministic.
     assert_eq!(
         v["files"].as_i64().unwrap(),
         7,
@@ -2491,10 +2491,10 @@ fn stats_json_has_distribution_and_languages() {
             v
         );
     };
-    lang("Python", 2, 13, 4, &v); // app.py + util.py; CCN 4+0(file-level) via scc
-    lang("TypeScript", 2, 5, 0, &v); // front.tsx + consts.ts
+    lang("Python", 2, 13, 6, &v); // app.py 4 + util.py 2
+    lang("TypeScript", 2, 5, 2, &v); // front.tsx 2 + consts.ts, no functions, scc's 0
     lang("Markdown", 1, 2, 0, &v); // docs/readme.md
-    lang("PHP", 1, 8, 1, &v); // lib/widget.php
+    lang("PHP", 1, 8, 3, &v); // lib/widget.php
     lang("TOML", 1, 3, 0, &v); // pyproject.toml
     assert_eq!(
         v["languages"].as_object().unwrap().len(),
@@ -2505,19 +2505,19 @@ fn stats_json_has_distribution_and_languages() {
     let d = &v["distribution"];
     assert_eq!(
         d["median"].as_i64().unwrap(),
-        0,
+        2,
         "distribution.median: {}",
         v
     );
-    assert_eq!(d["p75"].as_i64().unwrap(), 1, "distribution.p75: {}", v);
-    assert_eq!(d["p90"].as_i64().unwrap(), 1, "distribution.p90: {}", v);
-    assert_eq!(d["p95"].as_i64().unwrap(), 1, "distribution.p95: {}", v);
-    assert_eq!(d["max"].as_i64().unwrap(), 3, "distribution.max: {}", v);
+    assert_eq!(d["p75"].as_i64().unwrap(), 2, "distribution.p75: {}", v);
+    assert_eq!(d["p90"].as_i64().unwrap(), 3, "distribution.p90: {}", v);
+    assert_eq!(d["p95"].as_i64().unwrap(), 3, "distribution.p95: {}", v);
+    assert_eq!(d["max"].as_i64().unwrap(), 4, "distribution.max: {}", v);
     // top_complex carries every file with its real (basename, language,
     // loc, complexity). Those per-file values are exact and hand-verified
     // for standard_repo, so the *content* of the list is pinned as
     // an exact multiset. The ordering contract is "complexity descending"
-    // (a stable sort): the unique max (app.py, 3) is always first, and
+    // (a stable sort): the unique max (app.py, 4) is always first, and
     // complexity is monotonically non-increasing down the list. The
     // relative order *within* an equal-complexity run is NOT pinned: it
     // mirrors scc's per-language file emission order, which scc does not
@@ -2539,10 +2539,10 @@ fn stats_json_has_distribution_and_languages() {
     let mut got = rows.clone();
     got.sort();
     let mut want = vec![
-        ("app.py", "Python", 12, 3),
-        ("util.py", "Python", 4, 1),
-        ("widget.php", "PHP", 8, 1),
-        ("front.tsx", "TypeScript", 4, 0),
+        ("app.py", "Python", 12, 4),
+        ("util.py", "Python", 4, 2),
+        ("widget.php", "PHP", 8, 3),
+        ("front.tsx", "TypeScript", 4, 2),
         ("consts.ts", "TypeScript", 1, 0),
         ("readme.md", "Markdown", 3, 0),
         ("pyproject.toml", "TOML", 3, 0),
@@ -2556,7 +2556,7 @@ fn stats_json_has_distribution_and_languages() {
     // app.py is the unique most-complex file → always first.
     assert_eq!(
         (rows[0].0, rows[0].3),
-        ("app.py", 3),
+        ("app.py", 4),
         "the unique max-complexity file must sort first: {}",
         v
     );

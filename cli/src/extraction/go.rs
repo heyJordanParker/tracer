@@ -101,6 +101,7 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                                 annotations: Vec::new(),
                                 self_type: None,
                                 module_file: None,
+                                namespace: None,
                                 supertypes: Vec::new(),
                                 returned_class: None,
                                 visibility: Visibility::Unknown,
@@ -175,6 +176,7 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                                 annotations: Vec::new(),
                                 self_type: None,
                                 module_file: None,
+                                namespace: None,
                                 supertypes: Vec::new(),
                                 returned_class: None,
                                 visibility: Visibility::Unknown,
@@ -207,6 +209,7 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                             annotations: Vec::new(),
                             self_type: None,
                             module_file: None,
+                            namespace: None,
                             supertypes: Vec::new(),
                             returned_class: None,
                             visibility: Visibility::Unknown,
@@ -231,6 +234,7 @@ fn walk_declarations(root: Node, source: &[u8]) -> Vec<Declaration> {
                                 annotations: Vec::new(),
                                 self_type: None,
                                 module_file: None,
+                                namespace: None,
                                 supertypes: Vec::new(),
                                 returned_class: None,
                                 visibility: Visibility::Unknown,
@@ -312,6 +316,7 @@ fn push_named(
                     annotations: Vec::new(),
                     self_type: None,
                     module_file: None,
+                    namespace: None,
                     supertypes: Vec::new(),
                     returned_class: None,
                     visibility: Visibility::Unknown,
@@ -358,6 +363,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                             line: l,
                             shape,
                             receiver,
+                            target: None,
                         });
                     }
                 }
@@ -374,6 +380,7 @@ fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {
                                 line,
                                 shape: RefShape::Static,
                                 receiver: Some(name),
+                                target: None,
                             });
                         }
                     }

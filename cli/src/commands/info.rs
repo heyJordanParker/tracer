@@ -32,14 +32,7 @@ fn file_info(path: &Path) -> (Value, Option<Facts>) {
         })
         .collect();
 
-    let ccn_max = facts
-        .as_ref()
-        .map(|facts| facts.cyclomatic_complexity_max)
-        .unwrap_or(0);
-    let function_count = facts
-        .as_ref()
-        .map(|facts| facts.function_count)
-        .unwrap_or(0);
+    let measured = facts.as_ref().filter(|facts| facts.complexity_known);
 
     let leading = facts.as_ref().and_then(|facts| facts.leading_comment.clone());
     let relative = cache::relative_to_root(path, &repo_root);
@@ -71,22 +64,26 @@ fn file_info(path: &Path) -> (Value, Option<Facts>) {
     if let Some(language) = facts.as_ref().and_then(|f| f.language.clone()) {
         front_matter.insert("language".into(), language.into());
     }
-    front_matter.insert("functions".into(), function_count.into());
-    front_matter.insert("max_function_complexity".into(), ccn_max.into());
+    if let Some(measured) = measured {
+        front_matter.insert("functions".into(), measured.function_count.into());
+        front_matter.insert("max_function_complexity".into(), measured.cyclomatic_complexity_max.into());
+    }
     if let Some(doc) = crate::digest::nearest_doc(path, &repo_root) {
         front_matter.insert("nearest_doc".into(), doc.into());
     }
 
-    let info = json!({
+    let mut info = json!({
         "file": path.to_string_lossy(),
         "facts": front_matter,
-        "function_count": function_count,
         "functions": fn_json,
         "leading_comment": leading,
         "top_callers": callers,
         "dependencies": deps,
         "surface": facts.as_ref().map(|facts| surface::rows(facts, None)).unwrap_or_default(),
     });
+    if let Some(measured) = measured {
+        info["function_count"] = measured.function_count.into();
+    }
     (info, shown_facts)
 }
 
@@ -101,15 +98,18 @@ fn dir_info(path: &Path) -> Value {
 
     let push_facts =
         |under_base: String, full: &Path, f: &file_facts::FileFacts, files: &mut Vec<Value>| {
-            files.push(json!({
+            let mut entry = json!({
                 "file": under_base,
                 "abs_path": full.to_string_lossy(),
                 "lines": f.loc,
-                "cyclomatic_complexity": f.cyclomatic_complexity_total,
-                "functions": f.function_count,
-                "complexity_rank": f.rank,
-                "git": Facts::of(f, None).git,
-            }));
+            });
+            if f.complexity_known {
+                entry["cyclomatic_complexity"] = f.cyclomatic_complexity_total.into();
+                entry["functions"] = f.function_count.into();
+                entry["complexity_rank"] = f.rank.clone().into();
+            }
+            entry["git"] = json!(Facts::of(f, None).git);
+            files.push(entry);
         };
 
     match tracked {
@@ -204,11 +204,12 @@ pub fn run(paths: &[PathBuf], as_json: bool, brief: bool) -> Result<Value> {
 
 fn one(path: &Path, as_json: bool, brief: bool, budget: Option<usize>) -> Result<Value> {
     let p = cache::absolutize(path);
-    let ((mut info, shown_facts), repo_ctx) = rayon::join(
+    let ((mut info, shown_facts), _) = rayon::join(
         || if p.is_file() { file_info(&p) } else { (dir_info(&p), None) },
-        || repo_context::repo_context(&p),
+        || repo_context::metrics(&cache::worktree_root_for(&p).unwrap_or_else(|| cache::display_root(&p))),
     );
-    info["repo_context"] = repo_ctx;
+    let summary = super::repo_counts(&p).summary;
+    info["repo_context"] = repo_context::repo_context(&summary);
 
     let mut shown = Delivery::default();
     if let Some(directory) = p
@@ -223,7 +224,7 @@ fn one(path: &Path, as_json: bool, brief: bool, budget: Option<usize>) -> Result
             true => file_human(&info, shown_facts.as_ref(), &p, !brief, budget, &mut shown),
             false => dir_human(&info, &mut shown),
         };
-        if let Some(footer) = crate::repo_context::footer(&p, Some(&mut shown)) {
+        if let Some(footer) = crate::repo_context::footer(&p, &summary, Some(&mut shown)) {
             answer.push_str(&format!("\n{footer}\n"));
         }
         let room = budget.map(|budget| budget.saturating_sub(crate::output::width(&answer)));
@@ -253,7 +254,7 @@ fn enveloped(info: Value, is_file: bool) -> Value {
                 "repo": info["repo_context"],
             }),
             json!(info["functions"]),
-            json!({"functions": info["function_count"]}),
+            info.get("function_count").map_or_else(|| json!({}), |count| json!({"functions": count})),
         );
     }
     crate::output::document(
@@ -333,6 +334,9 @@ fn file_human(
         }
     }
     out.push('\n');
+    if info.get("function_count").is_none() {
+        return out;
+    }
     let mut funcs: Vec<&Value> = info["functions"]
         .as_array()
         .map(|a| a.iter().collect())
@@ -415,12 +419,12 @@ fn dir_human(info: &Value, delivery: &mut Delivery) -> String {
         .collect();
     let facts = file_facts::get_batch(&paths, &repo_root);
     for f in selected {
-        let mut headline = json!({
-            "cyclomatic_complexity": f["cyclomatic_complexity"],
-            "lines": f["lines"],
-            "functions": f["functions"],
-            "complexity_rank": f["complexity_rank"],
-        });
+        let mut headline = Value::Object(
+            ["cyclomatic_complexity", "lines", "functions", "complexity_rank"]
+                .into_iter()
+                .filter_map(|key| f.get(key).map(|value| (key.to_string(), value.clone())))
+                .collect(),
+        );
         let mut lines = headline.as_object().cloned().unwrap_or_default();
         lines.insert("git.status".into(), f["git"]["status"].clone());
         if f["git"]["status"] != "unmodified" {

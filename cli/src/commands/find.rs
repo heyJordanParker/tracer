@@ -200,7 +200,7 @@ pub fn run(
         .map(|base| base.to_string_lossy().to_string())
         .collect::<Vec<_>>();
 
-    let complexity = |e: &E| e.facts.as_ref().map_or(0, |f| f.cyclomatic_complexity);
+    let complexity = |e: &E| e.facts.as_ref().and_then(|f| f.cyclomatic_complexity).unwrap_or(0);
     match sort.as_str() {
         "complexity" => {
             entries.sort_by(|a, b| (-complexity(a), &a.path).cmp(&(-complexity(b), &b.path)));
@@ -376,7 +376,7 @@ pub fn native_context(files: &[PathBuf], delivery: &mut crate::session::Delivery
 /// The fact `find --sort` orders by, as the flow mapping a row shows.
 fn sorted_by(sort: &str, facts: &Facts) -> Option<String> {
     let (key, value) = match sort {
-        "complexity" => ("cyclomatic_complexity", Value::from(facts.cyclomatic_complexity)),
+        "complexity" => ("cyclomatic_complexity", Value::from(facts.cyclomatic_complexity?)),
         "recent" => ("last_commit", Value::from(facts.git.last_commit.clone()?)),
         _ => return None,
     };

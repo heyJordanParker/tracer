@@ -1350,6 +1350,7 @@ fn schema_version_bump_makes_prior_entries_unreachable() {
         "cyclomatic_complexity_total": 999,
         "cyclomatic_complexity_max": 999,
         "rank": "critical",
+        "complexity_known": true,
         "functions": [{
             "name": "helper",
             "start_line": 1,
