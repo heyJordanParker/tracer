@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1
+
+- A project's `mago` reads every `.sharp` file again after any Composer install, such as `composer update heyjordanparker/mago-sharp` to a newer PHP# release. tracer knew that `mago` only by `vendor/bin/mago`, a proxy script Composer leaves the same, so it kept the old build's answers: its failure, or no `outline`. It now also knows it by `vendor/composer/installed.json`, which Composer rewrites on every install.
+- `trace callers`, `defines`, `usages`, and the other relations commands take a new `mago` or `ctags` for files whose content did not change, as `trace read` already did. A file a failing `mago` read stayed without declarations in the relations index until its content changed, so `trace defines tryParse` answered "not declared anywhere" while `trace read` showed the method. The cache schema moves to 61, so the first call rebuilds.
+- The install guide says `composer require --dev heyjordanparker/mago-sharp` downloads `mago`'s binary on its first run.
+- Checked against PHP# 0.8.95: declarations and imports match `mago outline` in every `.sharp` file of php-sharp.
+
 ## 0.10.0
 
 - A `.sharp` file, written in PHP#, reads like a PHP file: `trace read`, `structure`, `defines`, `info`, and `api` show its classes, methods, properties, constants, and enum cases as rows, each function with its `// complexity N`, and its imports and call sites reach the relations commands. tracer reads the working tree's `.sharp` files through one `mago outline --json <file>...` per 512 files, and a file at a revision, or one that changed while `mago` read it, through `mago outline --json --stdin-input <file>`, once per file content. It reads its version 1 JSON, the Language Server Protocol's document-symbol tree. It runs the project's `vendor/bin/mago`, the one the Composer package `heyjordanparker/mago-sharp` installs, else the `mago` on `PATH`, which also takes over when the project's has no `outline` or can't run on this machine, as when Composer installed it in a Linux container.
