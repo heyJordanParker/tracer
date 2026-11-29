@@ -1,7 +1,7 @@
 class Tracer < Formula
   desc "Code intelligence for coding agents"
   homepage "https://github.com/heyJordanParker/tracer"
-  version "0.10.0"
+  version "0.10.1"
   license "MIT"
 
   depends_on "ast-grep"
@@ -11,23 +11,23 @@ class Tracer < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/heyJordanParker/tracer/releases/download/v0.10.0/trace-darwin-arm64"
-      sha256 "3a91b270023df9947be78026f60e63a0469b07ca81c5aa3dd77f2b3b824a7af0"
+      url "https://github.com/heyJordanParker/tracer/releases/download/v0.10.1/trace-darwin-arm64"
+      sha256 "2536181535cf1dc085b7293801624798ad72448155fefa6bc365cd454d67a769"
     end
     on_intel do
-      url "https://github.com/heyJordanParker/tracer/releases/download/v0.10.0/trace-darwin-x64"
-      sha256 "8f4b51f116f2089ce5bb357959d7473244cddec9b256ad0d00beaf26db39231d"
+      url "https://github.com/heyJordanParker/tracer/releases/download/v0.10.1/trace-darwin-x64"
+      sha256 "046e1139150811f8c088d6657bf46d747981248fcd5eed56c523577bfd7ed958"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/heyJordanParker/tracer/releases/download/v0.10.0/trace-linux-arm64"
-      sha256 "dd297e8e59e401cc7d7b58c0a41b8845ab5cbda424ef9b0629a0699e142523a9"
+      url "https://github.com/heyJordanParker/tracer/releases/download/v0.10.1/trace-linux-arm64"
+      sha256 "b2762efb47fa900888b0063bd8e5dbdc7f43dde483a4c7cc513943846654ae61"
     end
     on_intel do
-      url "https://github.com/heyJordanParker/tracer/releases/download/v0.10.0/trace-linux-x64"
-      sha256 "2a0163c26f11c229c03b21e88889ff98c121d9e540a152345cbab6f7edfbf1b6"
+      url "https://github.com/heyJordanParker/tracer/releases/download/v0.10.1/trace-linux-x64"
+      sha256 "59d396ffa58dca53d3cb9673fed6a01946c36b8aa3b9e1388ffa6c2e72b60cd0"
     end
   end
 
