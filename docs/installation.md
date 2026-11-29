@@ -64,7 +64,7 @@ On Linux, install `ripgrep` and `universal-ctags` from your distribution, and `a
 
 ## Read PHP# files
 
-`trace` reads a `.sharp` file through `mago`, PHP#'s checker. It runs the project's `vendor/bin/mago`, else the `mago` on your `PATH`, which also takes over when the project's has no `outline` or can't run on this machine, as when Composer installed it in a Linux container. Install it in the project with Composer, at the project's PHP# version:
+`trace` reads a `.sharp` file through `mago`, PHP#'s checker. It runs the project's `vendor/bin/mago`, else the `mago` on your `PATH`, which also takes over when the project's has no `outline` or can't run on this machine, as when Composer installed it in a Linux container. Install it in the project with Composer, at the project's PHP# version. Its first run downloads the binary for your machine:
 
 ```bash
 composer require --dev heyjordanparker/mago-sharp

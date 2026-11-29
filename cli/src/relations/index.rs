@@ -234,6 +234,7 @@ impl Relations {
                     .map(|extraction| module_files(file, extraction))
                     .unwrap_or_default(),
                 inherits: facts.extraction.as_ref().map(inherits).unwrap_or_default(),
+                reader: facts.reader.clone(),
             },
         );
         let extraction = match &facts.extraction {
@@ -367,6 +368,7 @@ impl Relations {
                         b.annotations.as_slice(),
                         b.module_files.as_slice(),
                         b.inherits.as_slice(),
+                        b.reader.as_ref(),
                     )
                 })
                 .collect(),
@@ -392,7 +394,7 @@ impl Relations {
             cargo_manifests: stored.cargo_manifests,
             ..Default::default()
         };
-        for (i, (key, language, annotations, module_files, inherits)) in stored.built.into_iter().enumerate() {
+        for (i, (key, language, annotations, module_files, inherits, reader)) in stored.built.into_iter().enumerate() {
             let file = Arc::clone(out.files.get(i)?);
             out.built_from.insert(
                 file,
@@ -402,6 +404,7 @@ impl Relations {
                     annotations,
                     module_files,
                     inherits,
+                    reader,
                 },
             );
         }
@@ -616,9 +619,10 @@ fn table_hash<'a>(paths: impl IntoIterator<Item = &'a str>) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// The files the index no longer covers and the files whose content key
-/// differs from the one their rows were absorbed from, or None when the
-/// index is current.
+/// The files the index no longer covers and the files whose content key or
+/// reader differs from the one their rows were absorbed from, or None when
+/// the index is current. The reader is asked once per extension, because it
+/// is the same for every file of one extension in one repository.
 fn stale(
     relations: &Relations,
     hashes: &BTreeMap<String, String>,
@@ -629,11 +633,19 @@ fn stale(
         .filter(|path| !hashes.contains_key(&***path))
         .map(|path| path.to_string())
         .collect();
-    let moved: Vec<String> = hashes
-        .iter()
-        .filter(|(path, key)| relations.built_from.get(path.as_str()).map(|b| &b.key) != Some(*key))
-        .map(|(path, _)| path.clone())
-        .collect();
+    let mut readers: HashMap<String, Option<extraction::Reader>> = HashMap::new();
+    let mut moved: Vec<String> = Vec::new();
+    for (path, key) in hashes {
+        let Some(built) = relations.built_from.get(path.as_str()) else {
+            moved.push(path.clone());
+            continue;
+        };
+        let extension = Path::new(path).extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_lowercase();
+        let reader = readers.entry(extension).or_insert_with(|| extraction::reader(&relations.repo_root.join(path)));
+        if &built.key != key || built.reader != *reader {
+            moved.push(path.clone());
+        }
+    }
     (!gone.is_empty() || !moved.is_empty()).then_some((gone, moved))
 }
 

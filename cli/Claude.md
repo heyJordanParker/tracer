@@ -123,7 +123,7 @@ Local code-intelligence command-line interface for Agents working in a repositor
 - The extractors are the one declaration parser; no command reparses a file to render a row.
 - `extraction::extract` falls back to `universal-ctags` for a language no tree-sitter extractor covers, but `.sharp`: it writes the bytes to a temporary file under `<root>/.tracer-cache/tmp/` and runs `ctags --output-format=json --language-force=<lang>` at cache build or update, and for a file at a revision.
 - `file/schema<N>/ctags_maps_v1.json` stores the extension map from `ctags --list-maps`, stamped with the ctags build, so a warm call spawns no ctags.
-- A file no tree-sitter extractor reads is stored with its `extraction::reader` build, so installing or replacing `ctags` or `mago` extracts it again.
+- A file no grammar reads is stored, and indexed, with its `extraction::reader` build, so installing or replacing `ctags` or `mago` reads it again.
 - A `ctags` that fails, or runs past `CTAGS_LIMIT`, on a file is reported once per run as `ctags failed on <path>: <reason>`; the run answers every other file and exits 2. A failing `ctags --list-maps` is reported as `ctags failed: <reason>` and fails every file a working `ctags` might extract.
 - The failure is stored in the per-file entry's `extraction_failure`, so the same content is never retried with the same reader, and every later call that reads it reports it again.
 - `extraction::source_lines` finds a line through the file's `extraction::line_starts`, built once per file, so reading every tag's line of a large file stays linear.

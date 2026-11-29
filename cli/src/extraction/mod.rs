@@ -498,12 +498,17 @@ struct CtagsMap {
 }
 
 /// One build of the program that reads a file no tree-sitter grammar
-/// parses, `ctags` or `mago`: its file, its size, and when it changed.
+/// parses, `ctags` or `mago`: its file, its size, and when it changed, and
+/// for a build Composer installed, `vendor/composer/installed.json` as well,
+/// because Composer rewrites that on every install while `vendor/bin` keeps
+/// the same proxy script.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Reader {
     path: String,
     size: u64,
     modified_nanos: u128,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    installed: Option<Box<Reader>>,
 }
 
 impl Reader {
@@ -517,6 +522,15 @@ impl Reader {
             path: path.to_string_lossy().into_owned(),
             size: metadata.len(),
             modified_nanos,
+            installed: None,
+        })
+    }
+
+    fn composer(root: &Path, name: &str) -> Option<Reader> {
+        let vendor = root.join("vendor");
+        Some(Reader {
+            installed: Reader::at(&vendor.join("composer").join("installed.json")).map(Box::new),
+            ..Reader::at(&vendor.join("bin").join(name))?
         })
     }
 

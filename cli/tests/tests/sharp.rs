@@ -159,6 +159,14 @@ fn path_with(directory: &Path) -> String {
     format!("{}:{}", directory.display(), std::env::var("PATH").unwrap_or_default())
 }
 
+fn path_without_mago() -> String {
+    let inherited = std::env::var("PATH").unwrap_or_default();
+    std::env::join_paths(std::env::split_paths(&inherited).filter(|directory| !directory.join("mago").exists()))
+        .unwrap()
+        .into_string()
+        .unwrap()
+}
+
 /// A repository holding `STORE`, with a `mago` that prints its outline at
 /// `complexity` 2 in the fixture's scratch folder, and the `PATH` that finds
 /// it.
@@ -550,6 +558,28 @@ fn another_mago_build_extracts_the_file_again() {
 }
 
 #[test]
+fn another_mago_build_reaches_the_relations_of_a_file_that_did_not_change() {
+    let f = Fixture::new();
+    f.write("Store.sharp", STORE);
+    f.commit("store");
+    let settled = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for written in [f.root.join("Store.sharp"), f.root.clone()] {
+        std::fs::File::open(written).unwrap().set_modified(settled).unwrap();
+    }
+    let bin = f.tmp.join("bin");
+    let path = path_with(&bin);
+    script(&bin.join("mago"), "[ \"$*\" = 'outline --help' ] && exit 0\ncat >/dev/null\necho 'mago: boom' >&2\nexit 3\n");
+    let failing = f.trace_env(&["defines", "pick"], &[("PATH", &path)]);
+    assert!(failing.stderr.contains("mago: boom"), "{}", failing.combined());
+    assert!(!failing.stdout.contains("Store.sharp"), "a failed file declares nothing: {}", failing.combined());
+
+    mago(&bin.join("mago"), &outline(2), &older_outline());
+    let fixed = f.trace_env(&["defines", "pick"], &[("PATH", &path)]);
+    fixed.ok();
+    assert!(fixed.stdout.contains("Store.sharp"), "the new build's declarations reach the index: {}", fixed.stdout);
+}
+
+#[test]
 fn the_repositorys_vendor_mago_wins_over_the_one_on_path() {
     let f = Fixture::new();
     f.write(".gitignore", "vendor/\n");
@@ -583,6 +613,32 @@ fn a_vendor_mago_that_cannot_run_here_gives_way_to_the_one_on_path() {
             assert_eq!(read.code, 0, "{why}, {call}: {}", read.combined());
             assert!(read.stdout.contains("// complexity 7"), "{why}, {call}: the mago on PATH read the file: {}", read.stdout);
         }
+    }
+}
+
+#[test]
+fn a_composer_install_behind_the_same_vendor_bin_mago_reads_the_file_again() {
+    let path = path_without_mago();
+    for before in ["no binary yet", "a mago without outline"] {
+        let f = Fixture::new();
+        f.write(".gitignore", "vendor/\n");
+        f.write("Store.sharp", STORE);
+        f.commit("store");
+        let vendor = f.root.join("vendor");
+        script(&vendor.join("bin").join("mago"), "exec \"${0%/*}/../heyjordanparker/mago-sharp/mago\" \"$@\"\n");
+        let binary = vendor.join("heyjordanparker").join("mago-sharp").join("mago");
+        f.write("vendor/composer/installed.json", r#"{"packages":[{"name":"heyjordanparker/mago-sharp","version":"0.8.0"}]}"#);
+        if before == "a mago without outline" {
+            mago_without_outline(&binary, &f.tmp.join("mago.log"));
+        }
+        let stale = f.trace_env(&["read", "Store.sharp"], &[("PATH", &path)]);
+        assert!(!stale.stdout.contains("pick()"), "{before}: no rows yet: {}", stale.combined());
+
+        mago(&binary, &outline(7), &older_outline());
+        f.write("vendor/composer/installed.json", r#"{"packages":[{"name":"heyjordanparker/mago-sharp","version":"0.8.4"}]}"#);
+        let installed = f.trace_env(&["read", "Store.sharp"], &[("PATH", &path)]);
+        assert_eq!(installed.code, 0, "{before}: {}", installed.combined());
+        assert!(installed.stdout.contains("// complexity 7"), "{before}: Composer's install reads the file again: {}", installed.stdout);
     }
 }
 
@@ -653,15 +709,14 @@ fn a_second_read_at_a_revision_starts_no_mago() {
 #[test]
 fn doctor_names_mago_and_its_install_when_none_is_found() {
     let f = Fixture::new();
-    let inherited = std::env::var("PATH").unwrap_or_default();
-    let without = std::env::join_paths(std::env::split_paths(&inherited).filter(|directory| !directory.join("mago").exists()))
-        .unwrap()
-        .into_string()
-        .unwrap();
-    let missing = f.trace_env(&["doctor"], &[("PATH", &without)]);
+    let missing = f.trace_env(&["doctor"], &[("PATH", &path_without_mago())]);
     missing.ok();
     assert!(missing.stdout.contains("\u{2717} mago, for .sharp files"), "{}", missing.stdout);
-    assert!(missing.stdout.contains("composer require --dev heyjordanparker/mago-sharp"), "{}", missing.stdout);
+    assert!(
+        missing.stdout.contains("# or composer require --dev heyjordanparker/mago-sharp"),
+        "{}",
+        missing.stdout
+    );
     assert!(missing.stdout.contains("All required binaries installed."), "mago is optional: {}", missing.stdout);
 
     let bin = f.tmp.join("bin");

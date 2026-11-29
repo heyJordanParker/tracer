@@ -67,7 +67,7 @@ pub fn find(path: &Path) -> Mago {
     let found = crate::memo::get_or_build(&MAGO, &key, || {
         let mut binaries: Vec<Reader> = root
             .as_ref()
-            .and_then(|root| Reader::at(&root.join("vendor").join("bin").join("mago")))
+            .and_then(|root| Reader::composer(root, "mago"))
             .into_iter()
             .chain(Reader::on_path("mago"))
             .collect();

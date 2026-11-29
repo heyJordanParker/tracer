@@ -80,12 +80,13 @@ type ModuleFile = (String, String);
 type Inherits = (String, Vec<(String, bool)>);
 
 /// One [`Built`] as the edges entry stores it, at its file's position in the
-/// file table: its key, language, annotation counts, `#[path]` modules, and
-/// the PHP types it declares with what each inherits from.
-type StoredBuilt = (String, Option<String>, Vec<(u32, u32)>, Vec<ModuleFile>, Vec<Inherits>);
+/// file table: its key, language, annotation counts, `#[path]` modules, the
+/// PHP types it declares with what each inherits from, and its reader.
+type StoredBuilt = (String, Option<String>, Vec<(u32, u32)>, Vec<ModuleFile>, Vec<Inherits>, Option<extraction::Reader>);
 
 /// [`StoredBuilt`] borrowed for a save.
-type BuiltEntry<'a> = (&'a str, Option<&'a str>, &'a [(u32, u32)], &'a [ModuleFile], &'a [Inherits]);
+type BuiltEntry<'a> =
+    (&'a str, Option<&'a str>, &'a [(u32, u32)], &'a [ModuleFile], &'a [Inherits], Option<&'a extraction::Reader>);
 
 /// The stored index: the two inversions plus the provenance that makes an
 /// incremental update possible.
@@ -122,7 +123,9 @@ pub struct Relations {
 /// of a Rust file whose `#[path]` names their file, each with that file,
 /// because every Rust path reads its file's module from them. `inherits` are
 /// the PHP types the file declares with what each inherits from, because a
-/// PHP call on a class reads the methods of its whole lineage.
+/// PHP call on a class reads the methods of its whole lineage. `reader` is
+/// the `extraction::reader` build its rows came from, so installing or
+/// replacing `ctags` or `mago` absorbs the file again, as it extracts it again.
 #[derive(Debug, Clone)]
 struct Built {
     key: String,
@@ -130,6 +133,7 @@ struct Built {
     annotations: Vec<(u32, u32)>,
     module_files: Vec<ModuleFile>,
     inherits: Vec<Inherits>,
+    reader: Option<extraction::Reader>,
 }
 
 /// One directory's place in the import graph, counted over its direct files.
