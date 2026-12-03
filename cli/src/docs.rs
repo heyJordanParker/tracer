@@ -454,7 +454,10 @@ pub fn resolve_target(target_raw: &Path, directory_mode: bool) -> Result<(PathBu
         .canonicalize()
         .unwrap_or_else(|_| cache::absolutize(target_raw));
     if !target.exists() {
-        return Err(crate::process::fail(2, format!("Error: path not found: {}", target_raw.display())));
+        return Err(crate::process::fail(
+            2,
+            format!("Error: path not found: {}; {}", target_raw.display(), crate::pathval::find_hint(target_raw)),
+        ));
     }
     let repo_root =
         cache::worktree_root_for(&target).unwrap_or_else(|| cache::display_root(&target));

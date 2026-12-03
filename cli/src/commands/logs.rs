@@ -228,7 +228,10 @@ fn select(path: &str, file_glob: &str) -> Result<Vec<LogFile>> {
         return Ok(vec![describe(root.to_path_buf())]);
     }
     if !root.exists() {
-        return Err(crate::process::fail(2, format!("Error: path not found: {path}")));
+        return Err(crate::process::fail(
+            2,
+            format!("Error: path not found: {path}; {}", crate::pathval::find_hint(std::path::Path::new(path))),
+        ));
     }
     let file_glob = glob_match::matcher(file_glob);
     let mut found: Vec<LogFile> = Vec::new();
@@ -560,7 +563,7 @@ fn window(value: &str, anchor: Date, end: bool) -> Result<Stamp> {
     parse_window(value, anchor, end).ok_or_else(|| {
         crate::process::fail(
             2,
-            format!("Error: expected YYYY-MM-DD, 'YYYY-MM-DD HH:MM[:SS]', or HH:MM[:SS], got '{value}'"),
+            format!("Error: expected YYYY-MM-DD, 'YYYY-MM-DD HH:MM[:SS]', or HH:MM[:SS], as `--since 2026-11-30` or `--since 09:30`; got '{value}'"),
         )
     })
 }

@@ -62,14 +62,14 @@ pub fn apply(json: &[u8], program: &str) -> Result<Vec<Value>> {
     let arena = Arena::default();
     let modules = match loader.load(&arena, file) {
         Ok(m) => m,
-        Err(e) => bail!("--filter: invalid jq program: {e:?}"),
+        Err(e) => bail!("--filter: invalid jq program: {e:?}; --filter takes one jq program, as `--filter '.results[].file'`"),
     };
     let filter = match jaq_core::Compiler::default()
         .with_funs(funs)
         .compile(modules)
     {
         Ok(f) => f,
-        Err(e) => bail!("--filter: invalid jq program: {e:?}"),
+        Err(e) => bail!("--filter: invalid jq program: {e:?}; --filter takes one jq program, as `--filter '.results[].file'`"),
     };
 
     let ctx = Ctx::<data::JustLut<Val>>::new(&filter.lut, Vars::new([]));

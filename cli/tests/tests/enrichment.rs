@@ -815,10 +815,23 @@ fn read_line_range_reversed_is_rejected() {
     let r = f.trace(&["read", "src/util.py", "--lines", "3:1", "--json"]);
     r.code_is(2);
     assert!(
-        r.combined().contains("end line 1 must be >= start line 3"),
+        r.combined().contains("Error: --lines 3:1 ends before it starts; `--lines 1:3` reads those lines."),
         "reversed range gave the wrong error:\n{}",
         r.combined()
     );
+}
+
+#[test]
+fn read_takes_a_line_range_written_with_a_dash_or_a_comma() {
+    let f = standard_repo();
+    let colon = f.trace(&["read", "src/util.py", "--lines", "1:2", "--json"]).json();
+    for written in ["1-2", "1,2"] {
+        let r = f.trace(&["read", "src/util.py", "--lines", written, "--json"]).json();
+        assert_eq!(r["results"], colon["results"], "{written}");
+    }
+    let malformed = f.trace(&["read", "src/util.py", "--lines", "one:two"]);
+    malformed.code_is(2);
+    assert!(malformed.combined().contains("as `--lines 80:130`; got 'one:two'."), "{}", malformed.combined());
 }
 
 #[test]
@@ -1360,7 +1373,7 @@ fn read_diff_requires_a_revision() {
     let r = f.trace(&["read", "src/util.py", "--diff"]);
     r.code_is(2);
     assert!(
-        r.combined().contains("--diff requires --revision"),
+        r.combined().contains("--diff compares the file with a commit, so it needs one: `trace read <file> --diff --revision HEAD`."),
         "{}",
         r.combined()
     );

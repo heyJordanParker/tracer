@@ -110,7 +110,10 @@ struct Chosen {
 
 pub fn run(paths: &[PathBuf], scope: &Scope, written: Option<&Path>, as_json: bool) -> Result<Value> {
     if scope.imported && scope.revision.is_some() {
-        return Err(process::fail(2, "Error: --imported reads the working tree's imports, so it can't combine with --revision"));
+        return Err(process::fail(
+            2,
+            "Error: --imported reads the working tree's imports, so it can't combine with --revision; drop --revision to list what the working tree imports.",
+        ));
     }
     let globbed = super::grep::globbed(scope.globs)?;
     let mut groups = Vec::new();
@@ -207,7 +210,10 @@ fn at_revision(path: &Path, revision: &str, scope: &Scope, globbed: &impl Fn(&Pa
         return Ok(None);
     };
     let Some(repo_root) = cache::worktree_root_for(anchor) else {
-        return Err(process::fail(2, format!("Error: {} is not in a git repository, so it has no revision {revision}", path.display())));
+        return Err(process::fail(
+            2,
+            format!("Error: {} is not in a git repository, so it has no revision {revision}; drop --revision to read the files as they are.", path.display()),
+        ));
     };
     let canonical_root = repo_root.canonicalize().unwrap_or_else(|_| repo_root.clone());
     let canonical_anchor = anchor.canonicalize().unwrap_or_else(|_| anchor.to_path_buf());
@@ -215,7 +221,10 @@ fn at_revision(path: &Path, revision: &str, scope: &Scope, globbed: &impl Fn(&Pa
     let relative = canonical_anchor.join(below).strip_prefix(&canonical_root).map(Path::to_path_buf).unwrap_or_default();
     let tree = git_activity::git_output(&repo_root, ["ls-tree", "-r", "-z", revision, "--", &format!("./{}", relative.to_string_lossy())])?;
     if !tree.status.success() {
-        return Err(process::fail(2, format!("Error: unknown revision '{revision}'")));
+        return Err(process::fail(
+            2,
+            format!("Error: unknown revision '{revision}'; a branch, a tag, or a commit id names one, and `trace history` lists recent commits."),
+        ));
     }
     // Each entry is `<mode> <type> <object>\t<path>`; a submodule is a commit,
     // and a symbolic link, mode 120000, is a blob holding the path it names.

@@ -314,7 +314,7 @@ fn git_grep(
     types: &ignore::types::Types,
 ) -> Result<Vec<(String, Match)>> {
     if options.multiline {
-        bail!("-U needs ripgrep, and --revision searches with git grep, which has no multiline mode");
+        bail!("-U needs ripgrep, and --revision searches with git grep, which has no multiline mode; drop -U, or drop --revision to search the working tree");
     }
     let globbed = globbed(&options.globs)?;
     let selected = |file: &str| {

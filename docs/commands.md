@@ -55,7 +55,7 @@ If A imports B, B is a dependency of A, and A is a usage of B.
 |---|---|
 | `trace read <paths>` | Whole files as written, with line numbers and a license header folded to one line, fitted to 30,000 characters. A cut read ends with the command for the next window. |
 | `trace read <file> --method <name>` | One function or method. |
-| `trace read <file> --lines L1:L2` | A line range. |
+| `trace read <file> --lines L1:L2` | A line range, also written `L1-L2` or `L1,L2`. |
 | `trace read <file> --between START END` | The section between two anchors. |
 | `trace read <file> --revision <REV> [--diff]` | The file at a commit, or its difference from that commit. |
 | `trace read <file> --no-trim` | Every line, untrimmed. |
@@ -68,6 +68,7 @@ A windowed read adds a `calls:` block: each function the window calls, with its 
 |---|---|
 | `trace status [--state added\|renamed\|modified\|deleted\|untracked]` | The working tree's changed files, the most-imported first. |
 | `trace diff [paths] [--base REV] [--symbols]` | What changed as lines, with the declarations each change touched: `changed`, `removed`, `added`, and `touches`. |
+| `trace history [<revisions>]` | The commits of a range such as `main..HEAD`, or a branch's, HEAD's by default, each with the files it changed, and every changed file with its facts. |
 | `trace history <file> [<symbol>]` | A file's commits, or one function's line history. |
 | `trace history --contains <text> [--regex] [--no-trim]` | The newest 29 commits that added or removed the text, then the oldest, each with the lines and the declaration it changed. `--no-trim` lists every commit. |
 | `trace history --commit <REV>` | One commit in full: message, author, parents, files, and changed lines. |
@@ -89,7 +90,7 @@ A windowed read adds a `calls:` block: each function the window calls, with its 
 
 | Command | Answers |
 |---|---|
-| `trace hook <event> --harness claude\|codex --deadline-ms <n> [--tracer-only]` | Everything tracer does on a harness's hook event. It reads the hook's input as JSON on stdin and prints the hook's answer as JSON on stdout: extra context, a rewritten tool input, or a refusal. [Claude Code](claude-code.md) runs it through the tracer mod, and Codex runs it from one hook line per event. |
+| `trace hook <event> --harness claude\|codex --deadline-ms <n> [--tracer-only]` | Everything tracer does on a harness's hook event. It reads the hook's input as JSON on stdin and prints the hook's answer as JSON on stdout: extra context, a rewritten tool input, such as a raw read run as its `trace` command, or a refusal. [Claude Code](claude-code.md) runs it through the tracer mod, and Codex runs it from one hook line per event. |
 
 ## Install and cache
 

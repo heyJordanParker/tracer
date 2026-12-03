@@ -8,11 +8,12 @@
 //! - InstructionsLoaded refuses a doc the agent holds whole, and records any
 //!   other as loaded.
 //! - PreToolUse on a shell command names a Subagent in its `trace` calls and,
-//!   with `--tracer-only`, refuses raw code reads.
+//!   with `--tracer-only`, runs each raw code read as its `trace` command.
 //! - PostToolUse adds the context around what a tool returned or wrote.
 //!   Codex loads no docs of its own, so a file it touches gets its docs too.
 
 use super::harness::{resolved, Tool};
+use super::refusal::Outcome;
 use super::{Answer, Harness, Input, BUDGET};
 use crate::commands::docs_prime::{self, Reason};
 use crate::commands::{context, find, grep};
@@ -86,21 +87,21 @@ fn pre_tool_use(input: &Input) -> Answer {
     let Some(Tool::Shell { command, input: tool_input }) = &input.tool else {
         return Answer::default();
     };
-    if input.tracer_only {
-        if let Some(reason) = super::refusal::refusal(command, &input.cwd) {
-            return Answer { refusal: Some(reason), ..Answer::default() };
+    let (line, context) = match input.tracer_only.then(|| super::refusal::outcome(command, &input.cwd)).flatten() {
+        Some(Outcome::Refused(reason)) => return Answer { refusal: Some(reason), ..Answer::default() },
+        Some(Outcome::Rewritten { line, .. }) if input.harness == Harness::Codex => {
+            return Answer { refusal: Some(format!("tracer: Claude reads files only through tracer.\nRun this instead: {line}")), ..Answer::default() }
         }
-    }
-    let updated_input = input
-        .agent
-        .as_deref()
-        .and_then(|agent| crate::shell::with_agent(command, agent))
-        .map(|line| {
-            let mut rewritten = tool_input.clone();
-            rewritten["command"] = line.into();
-            rewritten
-        });
-    Answer { updated_input, ..Answer::default() }
+        Some(Outcome::Rewritten { line, note }) => (line, note),
+        None => (command.clone(), String::new()),
+    };
+    let tagged = input.agent.as_deref().and_then(|agent| crate::shell::with_agent(&line, agent));
+    let updated_input = tagged.or_else(|| (line != *command).then_some(line)).map(|line| {
+        let mut rewritten = tool_input.clone();
+        rewritten["command"] = line.into();
+        rewritten
+    });
+    Answer { context, updated_input, ..Answer::default() }
 }
 
 /// The context around what the tool returned or wrote. A failed call wrote

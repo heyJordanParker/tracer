@@ -220,7 +220,7 @@ fn missing_file_history_fails_with_clear_error() {
     f.commit("c");
     let r = f.trace(&["history", f.path("ghost.py").as_str()]);
     assert_ne!(r.code, 0, "expected non-zero exit:\n{}", r.combined());
-    assert!(r.combined().contains("file not found"), "{}", r.combined());
+    assert!(r.combined().contains("is neither a file nor a revision"), "{}", r.combined());
 }
 
 /// A symbol the graph does not know is exit 2, not zero callers.

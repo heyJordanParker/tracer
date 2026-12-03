@@ -20,6 +20,8 @@ pub struct Command {
     pub argv: Vec<String>,
     /// The byte offset in the line just after the program word.
     pub name_end: usize,
+    pub span: (usize, usize),
+    pub part_end: Option<usize>,
     /// The folder an earlier `cd` on the line moved to, as written, empty for
     /// the folder the line starts in. Later `cd`s join onto earlier ones.
     pub folder: String,
@@ -135,6 +137,9 @@ impl Reader<'_> {
                 for part in node.named_children(&mut cursor) {
                     let before = self.commands.len();
                     self.walk(part, feeding);
+                    if matches!(part.kind(), "command" | "redirected_statement") && self.commands.len() > before {
+                        self.commands[before].part_end = Some(part.end_byte());
+                    }
                     if let Some(source) = feeding.filter(|source| !self.commands[before..].iter().any(|command| command.input == Some(*source))) {
                         self.commands[source].redirected = true;
                     }
@@ -177,7 +182,8 @@ impl Reader<'_> {
         let ends: Vec<usize> = words.iter().map(Node::end_byte).collect();
         // A here-string is the command's own redirect.
         let redirected = self.redirected || redirects_terminal(node, self.line);
-        let command = Command { argv, name_end: name.end_byte(), folder: self.folder.clone(), input, scripted: false, fed: false, redirected };
+        let span = (name.start_byte(), ends.last().copied().unwrap_or(name.end_byte()));
+        let command = Command { argv, name_end: name.end_byte(), span, part_end: None, folder: self.folder.clone(), input, scripted: false, fed: false, redirected };
         if command.program() == "cd" {
             if let Some(target) = command.args().iter().find(|arg| !arg.starts_with('-')) {
                 self.folder = match (self.folder.is_empty(), target.starts_with('/')) {
@@ -214,6 +220,8 @@ impl Reader<'_> {
         self.commands.push(Command {
             argv: argv[start..end].to_vec(),
             name_end: ends[start],
+            span: (words[start].start_byte(), ends[end - 1]),
+            part_end: None,
             folder: self.folder.clone(),
             input: None,
             scripted: false,
@@ -243,6 +251,8 @@ impl Reader<'_> {
         let base = self.commands.len();
         for mut inner in commands(text) {
             inner.name_end += range.start;
+            inner.span = (inner.span.0 + range.start, inner.span.1 + range.start);
+            inner.part_end = inner.part_end.map(|end| end + range.start);
             inner.input = inner.input.map(|at| base + at);
             inner.scripted = true;
             inner.fed |= fed;

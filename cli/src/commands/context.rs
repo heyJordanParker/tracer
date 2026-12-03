@@ -283,13 +283,13 @@ pub fn run(
     json: bool,
 ) -> Result<Value> {
     if json && paths.is_empty() {
-        bail!("context --json requires at least one path");
+        bail!("context --json requires at least one path, as `trace context src/main.rs --json`");
     }
     if paths.len() > 1 && record {
-        bail!("multiple paths require --no-record");
+        bail!("multiple paths require --no-record, because context records one file's read at a time; `trace read` reads several files and records each");
     }
     if paths.len() > 1 && (force_directory || offset.is_some() || limit.is_some()) {
-        bail!("multiple paths cannot be combined with --directory, --offset, or --limit");
+        bail!("multiple paths cannot be combined with --directory, --offset, or --limit, which read one path; run one `trace context` per path");
     }
     match paths {
         [] => {

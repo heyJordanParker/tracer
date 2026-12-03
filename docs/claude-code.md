@@ -41,32 +41,33 @@ tracer has one setting, in Claude Code's `/config` under tracer:
 
 ```text
 Claude reads files only through tracer                   [ off ]
-Claude can't read, search, or list files with grep, cat, ls,
-find, or git, whatever their flags. It uses tracer instead,
-so every read comes with what tracer knows about the file.
+Claude's grep, cat, ls, find, and git reads run as tracer
+commands, whatever their flags, so every read comes with
+what tracer knows about the file.
 ```
 
-With it on, a Bash command that reads, searches, or lists a file or folder without `trace` is refused, whatever its flags, wherever the file is: in the project, in another repository or worktree, or outside every repository. Claude runs the `trace` command the refusal names, and the refusal says what that command leaves out:
+With it on, a Bash command that reads, searches, or lists a file or folder without `trace` runs as the nearest `trace` command, in the same call, whatever its flags, wherever the file is: in the project, in another repository or worktree, or outside every repository. The rest of the command line runs as written, and Claude gets a note naming what ran in its place and what it left out:
 
 ```text
 ● Bash(grep -n -m 30 "Cart" src/Cart.php | head -5)
-  ⎿ tracer: Claude reads files only through tracer.
-    Run this instead: trace grep Cart src/Cart.php
-    Left out: -m 30, | head -5. trace numbers every line and fits every answer to the 30,000 characters Claude Code shows whole; `trace grep --help` lists what it takes.
+  ⎿ tracer ran `trace grep Cart src/Cart.php` in place of `grep -n -m 30 "Cart" src/Cart.php | head -5`. It left out -m 30; `trace grep --help` lists what that command takes. It dropped `| head -5`: trace fits every answer to the 30,000 characters Claude Code shows whole, so narrow the question itself, with a path, a pattern, or a `--lines` window.
 ```
 
-| Claude runs | The refusal names |
+| Claude runs | tracer runs |
 |---|---|
 | `grep`, `egrep`, `fgrep`, `rg`, `git grep` | `trace grep`, with the flags it shares: `-i`, `-o`, `-v`, `-w`, `-x`, `-l`, `-c`, `-A`, `-B`, `-C`, `-F`, `-g`, `-t`, `--include`, `--exclude` |
 | `cat`, `bat`, `head`, `tail`, `sed`, `awk` | `trace read`, with `--lines` for the lines `head -n`, `tail -n`, and `sed -n 'A,Bp'` print |
 | `find` | `trace find` of its `-name` or `-path` pattern |
 | `ls`, `eza`, `tree -L 1` | `trace list`, with `--all` for `-a` and `--recent` for `ls -t`, or `trace info` for a file |
 | `tree`, `ls -R`, `eza --tree` | `trace tree`, with `--max-depth` for `-L` |
-| `git blame`, `git show <ref>:<file>`, `git show <ref>`, `git log`, `git log -S`, `git log -G`, `git diff`, `git status` | `trace blame`, `trace read --revision`, `trace history --commit`, `trace history`, `trace diff`, `trace status` |
-| Any of them piped into `head`, `grep`, `sed`, `wc`, or another text filter | The same `trace` command, with the filter named as left out |
-| A `trace` command piped into `head`, `grep`, `sed`, `wc`, `jq`, or another filter | The `trace` command alone, or with `--json --filter <expression>` in place of `jq` |
+| `git blame`, `git show <ref>:<file>`, `git show <ref>`, `git log`, `git log <range>`, `git log -S`, `git log -G`, `git diff`, `git status` | `trace blame`, `trace read --revision`, `trace history --commit`, `trace history`, `trace history <range>`, `trace history --contains`, `trace diff`, `trace status` |
+| Any of them piped into `head`, `grep`, `sed`, `wc`, or another text filter | The same `trace` command, with the filter dropped |
+| `trace read <file>` piped into `head -N` or `tail -N` | `trace read <file> --lines` with the window `head` or `tail` keeps |
+| Any other `trace` command piped into `head`, `grep`, `sed`, `wc`, or `jq` | The `trace` command alone, or with `--json --filter <expression>` in place of `jq` |
 
-Read, Grep, and Glob stay allowed, because tracer adds its facts to each of them. A command whose output Claude never reads, or that tracer has no answer for, runs:
+A read inside a `bash -c` script is refused, because tracer can't edit it without breaking the script's quotes, and the refusal names the `trace` command to run outside it.
+
+Read, Grep, and Glob stay allowed, because tracer adds its facts to each of them. A command whose output Claude never reads, or that tracer has no answer for, runs as written:
 
 - one whose output goes to a file, a variable, or the condition of an `if`, and one piped into a program that is not a text filter, such as `curl`, `jq`, or `git apply`
 - `tail -f` on a growing file, `sed -i`, `find -exec`, and a search with a back-reference
