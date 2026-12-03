@@ -10,8 +10,8 @@
       "description": "Code intelligence for Claude Code: every file Claude reads, edits, or searches arrives with its declarations, its callers, its git history, and the project docs it has not read yet.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/heyJordanParker/tracer/releases/download/v0.11.0/tracer-0.11.0.zip",
-        "sha256": "f5217ef836fa4af35b4145169c268ed8eb814f7a30d0555c0d3555a9889b50e6"
+        "url": "https://github.com/heyJordanParker/tracer/releases/download/v0.12.0/tracer-0.12.0.zip",
+        "sha256": "03cf48acda0585dd901b61ebe9d462f4c848b55f96b4710ec114a3962480c392"
       }
     },
     {
