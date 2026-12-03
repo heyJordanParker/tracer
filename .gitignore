@@ -2,3 +2,4 @@
 node_modules/
 .claude-plugin/types/
 .tracer-cache/
+docs/agents/
