@@ -7,7 +7,7 @@ Use this Reference when diagnosing tracer's Hooks, docs injection, identity prop
 ### Every Hook is `trace hook <event>`
 `trace hook <event> --harness claude|codex --deadline-ms <n>` reads the Hook's input as JSON on stdin and prints its answer as JSON on stdout. Everything tracer does on a Hook event lives in it, for every Harness.
 
-- The tracer mod is a pass-through: `src/mod.ts` runs `trace hook` for each event and returns its answer. `--tracer-only` turns on the refusal.
+- The tracer mod is a pass-through: `src/mod.ts` runs `trace hook` for each event and returns its answer. `--tracer-only` runs raw reads through `trace`.
 - Codex wires one line per event to the same command, with `--harness codex`.
 - An answer fits 10,000 characters, because Claude Code saves a longer hook message to a file and shows the Agent its path and a 2,000-character preview.
 - Past `--deadline-ms` the Harness throws the answer away, so `trace hook` ends itself there and records nothing as shown.
@@ -31,9 +31,9 @@ A compaction drops what the Agent held. Claude Code loads every doc and rule bac
 - `SubagentStart` records the start docs under the Subagent's agent id.
 - `InstructionsLoaded` records each doc Claude Code loads, under the agent id in the input. A doc the Agent holds whole, as a `trace` command sent it, is refused, so Claude Code does not load it again.
 
-### PreToolUse on a shell command names the Subagent and refuses raw reads
+### PreToolUse on a shell command names the Subagent and runs raw reads through trace
 - Inside a Subagent it writes `--agent <agent_id>` after each `trace` program word through `updatedInput`, because the Subagent's shell carries no agent id. `cli/src/shell.rs` reads the command's structure, so a `trace` inside a quoted argument stays text, and a `trace` that `bash -c`, `xargs`, `find -exec`, `env`, `timeout`, `nice`, `nohup`, `command`, or `exec` runs gets the flag too.
-- With `--tracer-only`, a command that reads, searches, or lists any file or folder with `grep`, `rg`, `git grep`, `cat`, `bat`, `head`, `tail`, `sed`, `awk`, `find`, `ls`, `eza`, `tree`, `git blame`, `git show`, `git log`, `git diff`, or `git status` is refused whatever its flags, and so is a `trace` command piped into a filter such as `head`, `grep`, `wc`, or `jq`. The refusal reads `tracer: Claude reads files only through tracer.`, names the nearest `trace` command, and lists under `Left out:` each flag, script, or piped filter that command has no answer for. Run that command. A command runs when Claude never reads its output, because it goes to a file, a variable, an `if`, or a program that is not a text filter, and when no `trace` command answers it, such as `tail -f`, `sed -i`, or a binary file.
+- With `--tracer-only`, a command that reads, searches, or lists any file or folder with `grep`, `rg`, `git grep`, `cat`, `bat`, `head`, `tail`, `sed`, `awk`, `find`, `ls`, `eza`, `tree`, `git blame`, `git show`, `git log`, `git diff`, or `git status` runs as the nearest `trace` command in the same call, through `updatedInput`, whatever its flags; the rest of the line runs as written. A text filter piped after it or after a `trace` command, such as `head`, `grep`, or `wc`, is dropped, `jq` becomes `--filter`, and `head -N` or `tail -N` after `trace read` of one file becomes its `--lines` window. A note, `tracer ran <trace command> in place of <command>.`, names each flag that command left out and each filter it dropped. A read inside a `bash -c` script is refused and names the command to run outside it. A command runs as written when Claude never reads its output, because it goes to a file, a variable, an `if`, or a program that is not a text filter, and when no `trace` command answers it, such as `tail -f`, `sed -i`, or a binary file.
 
 ### PostToolUse adds the context around what a tool returned or wrote
 - Read: the file's facts, its declaration rows, and the calls in the lines read, once per context. A row whose header the Read returned shows as its line and name. The lines read are recorded as seen. A Read refused for its size still gets the context, with nothing seen.

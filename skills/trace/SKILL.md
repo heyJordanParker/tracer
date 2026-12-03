@@ -133,8 +133,8 @@ Template:
   ```
 
 IF `--method` names a function the file does not declare:
-### Read the lines the refusal names
-The refusal lists the lines where the word appears and the `trace read <file> --lines a:b` command for them.
+### Read the lines the error names
+The error lists the lines where the word appears and the `trace read <file> --lines a:b` command for them.
 
 ### Scope the read by `lines:` before reading a whole file
 Every file's facts carry `lines:`. `trace read` trims the file to fit 30,000 characters: it keeps every declaration row and trims the content at a whole line, ending with `[trimmed at L<n> of <total> — continue: trace read <file> --lines <n+1>:<end>]`. A trimmed read still costs a second call, so scope the first one: read the rows, then `--method <name>` or `--lines L1:L2`.

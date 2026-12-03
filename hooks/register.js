@@ -8097,11 +8097,11 @@ function defineMod(definition) {
   return definition;
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-tracer-q6Fm4t/release/src/mod.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-tracer-m1pnIL/release/src/mod.ts
 var options = {
   tracerOnly: option.toggle({
     title: "Claude reads files only through tracer",
-    description: "Claude can't read, search, or list files with grep, cat, ls, find, or git, whatever their flags. It uses tracer instead, so every read comes with what tracer knows about the file.",
+    description: "Claude's grep, cat, ls, find, and git reads run as tracer commands, whatever their flags, so every read comes with what tracer knows about the file.",
     default: false
   })
 };
@@ -8118,8 +8118,8 @@ var tracer = defineMod({
     everyAgent.beforeInstructionFile(async (file, time) => refusalOf(await hook(mod, "InstructionsLoaded", time, { session_id: file.session, agent_id: file.task, cwd: current.cwd, file_path: file.path })));
     everyAgent.beforeToolCall(async (call, time) => {
       const printed = await hook(mod, "PreToolUse", time, { session_id: call.session, agent_id: call.task, cwd: call.cwd, tool_name: call.name, tool_input: call.input });
-      const input = printed?.hookSpecificOutput?.updatedInput;
-      return refusalOf(printed) ?? (input === undefined ? undefined : { input });
+      const { updatedInput: input, additionalContext: note } = printed?.hookSpecificOutput ?? {};
+      return refusalOf(printed) ?? (input === undefined ? undefined : { input, ...note === undefined ? {} : { note } });
     });
     everyAgent.beforeToolResult(async (result, time) => {
       const event = result.isError ? "PostToolUseFailure" : "PostToolUse";
@@ -8150,7 +8150,7 @@ async function hook(mod, event, { deadline }, input) {
 `).at(-1) ?? ""}`);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-tracer-q6Fm4t/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-tracer-m1pnIL/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, tracer, options);
 }

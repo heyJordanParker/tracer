@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+- With "Claude reads files only through tracer" on, a raw read, search, or listing runs as the nearest `trace` command in the same call, where it was refused and Claude spent a turn typing that command back. Over 70 hours on one machine, 3,712 Bash calls were refused, 7.7% of all of them, each costing a median 5.1 seconds before the next call. The rest of the command line runs as written, and Claude gets a note: `tracer ran <trace command> in place of <command>.`, with each flag that command left out and each filter it dropped. A read inside a `bash -c` script is still refused, and names the command to run outside it.
+- A text filter piped after a `trace` command, or after a read tracer ran as one, is dropped, because trace already fits every answer to what Claude Code shows whole; `jq` runs inside trace as `--filter`. `head -N` or `tail -N` after `trace read` of one file reads that window of the file, so `trace read run.log | tail -30` shows its last 30 lines in one call.
+- `trace history <revisions>` lists the commits of a range such as `main..HEAD`, or a branch's, each with the files it changed, then every changed file with its facts. A branch shows its newest 29 commits, as `--contains` does, and `trace history` alone shows HEAD's; `--no-trim` shows up to 200. `git log <range>` runs as it, where tracer had no answer for how far a branch is ahead and the refusal dropped the range.
+- `--lines` takes `80-130` and `80,130` as well as `80:130`, on `read` and `blame`.
+- Every error names the command or flag that fixes it: a missing file names the `trace find` that finds it, an unknown revision says what names one, a symbol a file doesn't declare names the `trace structure` that lists what it does, and two flags that can't combine name the one to keep. `trace history` given a word that is neither a file nor a revision says so, where it said "file not found".
+
 ## 0.11.0
 
 - `trace callers` on a `.sharp` declaration lists every call `mago outline` resolved to it, `EXTRACTED`. A call `mago` gave a target reaches the declaration of that full name, else the member its class gets from its traits, then its parents, then its interfaces, as PHP looks it up, so a call through a subclass, a trait, `super.f()`, or `super<X>.f()` lands on the method that runs. A target outside the repository, such as PHP's `ksort` reached through `global.`, gives no caller row. A call with no target keeps PHP's name rules. In php-sharp, the callers check against PHP# 0.8.104 finds all 1,538 calls `mago` resolves but the 21 that are recursion, where 0.10.1 missed 499.
