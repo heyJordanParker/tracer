@@ -437,9 +437,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Git archaeology: whole-file log, function-line history, pickaxe, or
-    /// one commit in full.
+    /// Git archaeology: the commits of a revision range with the files they
+    /// changed, whole-file log, function-line history, pickaxe, or one
+    /// commit in full.
     History {
+        /// A file, or revisions such as `main..HEAD` or a branch; HEAD's
+        /// commits when left out.
+        #[arg(value_name = "FILE|REVISIONS")]
         file: Option<PathBuf>,
         symbol: Option<String>,
         #[arg(long)]
@@ -551,7 +555,10 @@ fn run() -> Result<()> {
     process::guard(!detachable);
     if let Some(dir) = &cli.directory {
         if let Err(error) = std::env::set_current_dir(dir) {
-            return Err(process::fail(2, format!("-C {}: {error}", dir.display())));
+            return Err(process::fail(
+                2,
+                format!("-C {}: {error}; -C takes the folder of the repository to answer for, as `trace -C ../other status`.", dir.display()),
+            ));
         }
         output::set_directory(dir.to_string_lossy().into_owned());
     }

@@ -10,22 +10,6 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn parse_lines(spec: &str) -> Result<(i64, i64)> {
-    let (a, b) = spec
-        .split_once(':')
-        .ok_or_else(|| anyhow::anyhow!("--lines must be in form L1:L2"))?;
-    let start: i64 = a
-        .parse()
-        .map_err(|_| anyhow::anyhow!("--lines must be integers, e.g. 10:42"))?;
-    let end: i64 = b
-        .parse()
-        .map_err(|_| anyhow::anyhow!("--lines must be integers, e.g. 10:42"))?;
-    if start < 1 || end < start {
-        bail!("--lines start must be >= 1 and <= end");
-    }
-    Ok((start, end))
-}
-
 fn resolve_symbol_range(file: &Path, symbol: &str) -> Option<(i64, i64)> {
     let root = cache::worktree_root_for(file).unwrap_or_else(|| cache::display_root(file));
     let facts = file_facts::get(file, &root)?;
@@ -61,11 +45,7 @@ fn run_blame(file: &Path, line_range: Option<(i64, i64)>) -> Result<String> {
         return Ok(synthesize_untracked_porcelain(file, line_range));
     }
     let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    bail!(if msg.is_empty() {
-        "git blame failed".to_string()
-    } else {
-        msg
-    });
+    bail!("git blame failed on {}: {}", file.display(), if msg.is_empty() { "it printed no reason" } else { &msg });
 }
 
 fn synthesize_untracked_porcelain(file: &Path, line_range: Option<(i64, i64)>) -> String {
@@ -313,11 +293,17 @@ pub fn run(
     lines_spec: Option<&str>,
     as_json: bool,
 ) -> Result<Value> {
-    if symbol.is_some() && lines_spec.is_some() {
-        bail!("SYMBOL and --lines are mutually exclusive");
+    let quoted = crate::shell::quote(&file.to_string_lossy());
+    if let (Some(symbol), Some(lines)) = (symbol, lines_spec) {
+        return Err(crate::process::fail(
+            2,
+            format!(
+                "Error: a symbol and --lines each choose what to blame, so pass one: `trace blame {quoted} {symbol}` or `trace blame {quoted} --lines {lines}`."
+            ),
+        ));
     }
     if !file.is_file() {
-        bail!("file not found: {}", file.display());
+        return Err(crate::process::fail(2, format!("Error: no file {}; {}", file.display(), crate::pathval::find_hint(file))));
     }
     let path = file
         .canonicalize()
@@ -331,10 +317,15 @@ pub fn run(
                 line_range = Some(r);
                 scope = "symbol";
             }
-            None => bail!("symbol '{}' not found in {}", sym, file.display()),
+            None => {
+                return Err(crate::process::fail(
+                    2,
+                    format!("Error: {} declares no '{sym}'; `trace structure {quoted}` lists what it declares.", file.display()),
+                ))
+            }
         }
     } else if let Some(spec) = lines_spec {
-        line_range = Some(parse_lines(spec)?);
+        line_range = Some(super::read::parse_lines(spec)?);
         scope = "lines";
     }
 

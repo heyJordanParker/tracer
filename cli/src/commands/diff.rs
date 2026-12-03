@@ -51,7 +51,10 @@ fn merge_base(repo_root: &Path, base: &str) -> Result<String> {
     let out = crate::git_activity::git_output(repo_root, ["merge-base", base, "HEAD"]);
     match out {
         Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
-        _ => Err(crate::process::fail(2, format!("Error: no common ancestor between HEAD and '{base}'."))),
+        _ => Err(crate::process::fail(
+            2,
+            format!("Error: no common ancestor between HEAD and '{base}'; --base takes a branch or commit that shares history with HEAD, as `--base main`."),
+        )),
     }
 }
 

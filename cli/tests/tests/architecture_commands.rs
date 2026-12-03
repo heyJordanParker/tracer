@@ -580,7 +580,7 @@ fn dependencies_missing_arg_exits_2() {
     let r = f.trace(&["dependencies"]);
     r.code_is(2);
     assert!(
-        r.combined().contains("SYMBOL or --path"),
+        r.combined().contains("name a symbol, as `trace dependencies Parser`, or a file, as `trace dependencies --path src/parser.rs`."),
         "{}",
         r.combined()
     );
@@ -690,7 +690,7 @@ fn usages_missing_arg_exits_2() {
     let r = f.trace(&["usages"]);
     r.code_is(2);
     assert!(
-        r.combined().contains("SYMBOL or --path"),
+        r.combined().contains("name a symbol, as `trace usages Parser`, or a file, as `trace usages --path src/parser.rs`."),
         "{}",
         r.combined()
     );

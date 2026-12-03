@@ -1,5 +1,6 @@
-//! `trace history` — three git-archaeology modes in one command.
+//! `trace history` — git-archaeology modes in one command.
 //!
+//!   trace history [<revisions>]         the commits of a range, HEAD's by default
 //!   trace history <file>                whole-file mode
 //!   trace history <file> <symbol>       function-line history (git log -L)
 //!   trace history --contains <pattern>  pickaxe (git log -S)
@@ -13,8 +14,9 @@
 //! picks from the file's extraction at that commit.
 
 use crate::git_activity::{Commit, CommitIndex, Commits, CommitsChange, FileChange};
-use crate::{cache, git_activity};
-use anyhow::{bail, Result};
+use crate::summary::Facts;
+use crate::{cache, file_facts, git_activity, relations};
+use anyhow::Result;
 use rayon::prelude::*;
 use regex::bytes::{Regex, RegexBuilder};
 use serde_json::{json, Value};
@@ -27,6 +29,7 @@ const FUNCTION_COMMITS: i64 = 20;
 const NEWEST_SHOWN: usize = 29;
 const BINARY_PROBE: usize = 8000;
 const ANNOTATED_FILES: usize = 200;
+const RANGE_COMMITS: usize = 200;
 
 // ---------- mode 1: whole-file ----------
 
@@ -271,7 +274,10 @@ fn function_history(repo_root: &Path, relative: &str, symbol: &str, n: i64) -> R
     )?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        bail!("git log -L failed for symbol '{symbol}' in {relative}: {stderr}");
+        return Err(crate::process::fail(
+            2,
+            format!("Error: git log -L found no function '{symbol}' in {relative} ({stderr}); `trace structure {relative}` lists what it declares."),
+        ));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let mut commits: Vec<Value> = Vec::new();
@@ -345,6 +351,152 @@ fn render_function(p: &Value) -> String {
         let _ = writeln!(out, "{}", crate::output::trimmed_line(trimmed, entries.len(), "commits"));
     }
     out
+}
+
+fn is_revisions(spec: &str, repo_root: &Path) -> bool {
+    !spec.starts_with('-')
+        && git_activity::git_output(repo_root, ["rev-list", "--count", spec, "--"]).is_ok_and(|output| output.status.success())
+}
+
+fn range_payload(spec: &str, repo_root: &Path) -> Result<Value> {
+    let count = git_activity::git_output(repo_root, ["rev-list", "--count", spec, "--"])?;
+    let total: u64 = String::from_utf8_lossy(&count.stdout).trim().parse().unwrap_or(0);
+    let shown = match spec.contains("..") || crate::output::budget().is_none() {
+        true => RANGE_COMMITS,
+        false => NEWEST_SHOWN,
+    };
+    let limit = format!("-{shown}");
+    let log = git_activity::git_output(repo_root, ["log", &limit, "-M", "--name-status", "--date=short", "--pretty=format:%x1e%h%x00%ad%x00%an%x00%s", spec, "--"])?;
+    let text = String::from_utf8_lossy(&log.stdout);
+    let mut commits = Vec::new();
+    let mut touched: Vec<(String, usize)> = Vec::new();
+    for record in text.split('\u{1e}').filter(|record| !record.trim().is_empty()) {
+        let mut lines = record.lines();
+        let head: Vec<&str> = lines.next().unwrap_or("").split('\u{0}').collect();
+        let files: Vec<Value> = lines
+            .filter_map(|line| {
+                let tokens: Vec<&str> = line.split('\t').collect();
+                let kind = tokens.first()?.chars().next()?;
+                Some(json!({"status": git_activity::status_label(kind), "path": tokens.last()?}))
+            })
+            .collect();
+        for path in files.iter().filter_map(|file| file["path"].as_str()) {
+            match touched.iter_mut().find(|(seen, _)| seen == path) {
+                Some((_, commits)) => *commits += 1,
+                None => touched.push((path.to_string(), 1)),
+            }
+        }
+        let field = |at: usize| head.get(at).copied().unwrap_or("");
+        commits.push(json!({"sha": field(0), "date": field(1), "author": field(2), "subject": field(3), "files": files}));
+    }
+    Ok(json!({"range": spec, "commit_count": total, "commits": commits, "touched": touched}))
+}
+
+fn changed_files(touched: &[(String, usize)], repo_root: &Path) -> Vec<(String, usize, Option<Facts>)> {
+    let index = relations::ready(repo_root);
+    let mut files: Vec<(String, usize, Option<Facts>)> = Vec::with_capacity(touched.len());
+    for chunk in touched.chunks(file_facts::RESOLVE_CHUNK) {
+        let existing: Vec<std::path::PathBuf> = chunk.iter().map(|(path, _)| repo_root.join(path)).filter(|path| path.is_file()).collect();
+        let facts = file_facts::get_batch(&existing, repo_root);
+        files.extend(chunk.iter().map(|(path, commits)| {
+            let counts = index.as_deref().and_then(|index| index.module_counts(path));
+            (path.clone(), *commits, facts.get(path).map(|facts| Facts::of(facts, counts.as_ref())))
+        }));
+    }
+    files.sort_by_key(|(path, commits, facts)| (std::cmp::Reverse(*commits), std::cmp::Reverse(facts.as_ref().and_then(|facts| facts.imported_by).unwrap_or(0)), path.clone()));
+    files
+}
+
+fn render_range(p: &Value, files: &[(String, usize, Option<Facts>)], repo_root: &Path) -> Result<()> {
+    let range = p["range"].as_str().unwrap_or("HEAD");
+    let total = p["commit_count"].as_u64().unwrap_or(0);
+    let commits = p["commits"].as_array().cloned().unwrap_or_default();
+    let mut head = match range.contains("..") {
+        true => format!("Commits in {range}: {total}"),
+        false => format!("Commits reachable from {range}: {total}"),
+    };
+    if (commits.len() as u64) < total {
+        head.push_str(&format!(", the newest {} shown", commits.len()));
+    }
+    head.push_str("\n\n");
+    let mut delivery = crate::session::Delivery::default();
+    let mut rows: Vec<crate::output::Entry> = Vec::with_capacity(files.len());
+    let mut offered: Vec<Option<String>> = Vec::with_capacity(files.len());
+    let paths: Vec<&str> = files.iter().map(|(path, _, _)| path.as_str()).collect();
+    for (path, commits, facts) in files {
+        let line = format!("  {path}  · {}", crate::output::counted(*commits, "commit", "commits"));
+        let offer = facts.as_ref().and_then(|facts| crate::summary::offer_headline(&mut delivery, &repo_root.join(path), facts));
+        rows.push(match (facts, &offer) {
+            (Some(facts), Some(_)) => crate::output::Entry { rank: -(rows.len() as i64), levels: vec![format!("{line}  {}", facts.headline()), line] },
+            _ => crate::output::Entry { rank: -(rows.len() as i64), levels: vec![line] },
+        });
+        offered.push(offer);
+    }
+    let files_head = format!("\nFiles the commits changed: {}\n", files.len());
+    let files_text = crate::output::within(crate::output::budget().map(|budget| budget / 2), || {
+        let fixed = files_head.len() + crate::output::closing_room(rows.len(), "files");
+        let crate::output::Fitted { texts, trimmed, levels } = crate::output::fit_listing(&rows, &paths, fixed);
+        crate::summary::withdraw_cut(&mut delivery, &offered, &levels, 1);
+        let mut text = files_head.clone();
+        for line in texts {
+            text.push_str(&format!("{line}\n"));
+        }
+        if trimmed > 0 {
+            text.push_str(&format!("{}\n", crate::output::trimmed_line(trimmed, rows.len(), "files")));
+        }
+        text
+    });
+    let entries: Vec<crate::output::Entry> = commits
+        .iter()
+        .enumerate()
+        .map(|(index, commit)| {
+            let header = format!(
+                "{} {} {}: {}",
+                commit["sha"].as_str().unwrap_or(""),
+                commit["date"].as_str().unwrap_or(""),
+                commit["author"].as_str().unwrap_or(""),
+                commit["subject"].as_str().unwrap_or("")
+            );
+            let mut whole = header.clone();
+            for file in commit["files"].as_array().cloned().unwrap_or_default() {
+                whole.push_str(&format!("\n  {:<12} {}", file["status"].as_str().unwrap_or(""), file["path"].as_str().unwrap_or("")));
+            }
+            crate::output::Entry { rank: -(index as i64), levels: vec![whole, header] }
+        })
+        .collect();
+    let fixed = head.len() + files_text.len() + crate::output::closing_room(entries.len(), "commits");
+    let (chosen, trimmed) = crate::output::fit(&entries, fixed);
+    print!("{head}");
+    for (_, text) in chosen {
+        println!("{text}");
+    }
+    if trimmed > 0 {
+        println!("{}", crate::output::trimmed_line(trimmed, entries.len(), "commits"));
+    }
+    if !files.is_empty() {
+        print!("{files_text}");
+    }
+    std::io::Write::flush(&mut std::io::stdout())?;
+    delivery.commit();
+    Ok(())
+}
+
+fn range(spec: &str, repo_root: &Path, as_json: bool) -> Result<Value> {
+    let payload = range_payload(spec, repo_root)?;
+    let touched: Vec<(String, usize)> = serde_json::from_value(payload["touched"].clone()).unwrap_or_default();
+    let files = changed_files(&touched, repo_root);
+    if !as_json {
+        render_range(&payload, &files, repo_root)?;
+    }
+    let facts: serde_json::Map<String, Value> =
+        files.iter().filter_map(|(path, _, facts)| facts.as_ref().map(|facts| (path.clone(), Value::Object(facts.to_map())))).collect();
+    let shown = payload["commits"].as_array().map_or(0, Vec::len);
+    Ok(crate::output::document(
+        json!({"mode": "range", "range": spec}),
+        json!({"repo_root": repo_root.to_string_lossy(), "files": facts}),
+        payload["commits"].clone(),
+        json!({"commits": payload["commit_count"], "shown": shown, "files": files.len()}),
+    ))
 }
 
 // ---------- mode 3: pickaxe ----------
@@ -468,7 +620,10 @@ fn confirmed<'a>(pattern: &str, candidates: &[(&'a str, &'a Commit)], repo_root:
         },
     )?;
     if !finished {
-        bail!("git log {needle} failed: the pattern is not a regular expression git reads");
+        return Err(crate::process::fail(
+            2,
+            format!("Error: git log {needle} failed: the pattern is not a regular expression git reads; drop --regex to search for the text as written."),
+        ));
     }
     let mut named: HashMap<String, Vec<String>> = HashMap::new();
     let mut current: Option<String> = None;
@@ -818,8 +973,10 @@ fn commit_payload(reference: &str, repo_root: &Path) -> Result<Value> {
         ],
     )?;
     if !meta.status.success() {
-        let stderr = String::from_utf8_lossy(&meta.stderr).trim().to_string();
-        bail!("commit not found: {reference} ({stderr})");
+        return Err(crate::process::fail(
+            2,
+            format!("Error: no commit '{reference}'; a branch, a tag, or a commit id names one, and `trace history` lists recent commits."),
+        ));
     }
     let text = String::from_utf8_lossy(&meta.stdout);
     let f: Vec<&str> = text.split('\u{0}').collect();
@@ -943,7 +1100,10 @@ pub fn run(
 ) -> Result<Value> {
     if let Some(reference) = commit {
         if file.is_some() || symbol.is_some() || contains.is_some() {
-            bail!("--commit is mutually exclusive with <file>/<symbol>/--contains.");
+            return Err(crate::process::fail(
+                2,
+                format!("Error: --commit reads one whole commit, so it takes no file, symbol, or --contains: `trace history --commit {reference}`."),
+            ));
         }
         let here = Path::new(".");
         let repo_root = cache::worktree_root_for(here).unwrap_or_else(|| cache::display_root(here));
@@ -969,7 +1129,10 @@ pub fn run(
     }
     if let Some(pattern) = contains {
         if file.is_some() || symbol.is_some() {
-            bail!("--contains is mutually exclusive with <file>/<symbol> arguments.");
+            return Err(crate::process::fail(
+                2,
+                "Error: --contains searches every commit, so it takes no file or symbol; `trace history <file> <symbol>` reads one function's history.",
+            ));
         }
         let here = Path::new(".");
         let repo_root = cache::worktree_root_for(here).unwrap_or_else(|| cache::display_root(here));
@@ -994,13 +1157,32 @@ pub fn run(
         ));
     }
 
-    let file = match file {
-        Some(f) => f,
-        None => bail!("provide <file>, <file> <symbol>, or --contains <pattern>."),
+    let here = Path::new(".");
+    let root_here = || cache::worktree_root_for(here).unwrap_or_else(|| cache::display_root(here));
+    let file = match (file, symbol) {
+        (None, _) => return range("HEAD", &root_here(), as_json),
+        (Some(file), _) if file.is_file() => file,
+        (Some(spec), None) if is_revisions(&spec.to_string_lossy(), &root_here()) => return range(&spec.to_string_lossy(), &root_here(), as_json),
+        (Some(file), Some(symbol)) => {
+            return Err(crate::process::fail(
+                2,
+                format!(
+                    "Error: no file {}. `trace history <file> {symbol}` reads the history of `{symbol}` in that file; `trace find '{}'` finds the file.",
+                    file.display(),
+                    file.file_name().map_or_else(|| file.to_string_lossy(), |name| name.to_string_lossy()),
+                ),
+            ))
+        }
+        (Some(word), None) => {
+            return Err(crate::process::fail(
+                2,
+                format!(
+                    "Error: `{}` is neither a file nor a revision this repository knows. Name a file, as `trace history src/main.rs`, or commits, as `trace history main..HEAD`; `trace find '<name>'` finds a file.",
+                    word.display()
+                ),
+            ))
+        }
     };
-    if !file.is_file() {
-        bail!("file not found: {}", file.display());
-    }
     let file_path = file
         .canonicalize()
         .unwrap_or_else(|_| cache::absolutize(file));

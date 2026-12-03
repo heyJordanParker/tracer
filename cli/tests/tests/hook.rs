@@ -182,35 +182,41 @@ fn a_subagents_trace_calls_carry_its_agent_and_a_quoted_trace_stays_text() {
     assert_eq!(call(None).stdout, "", "the main agent's commands are left alone");
 }
 
-/// The refusal a tracer-only hook gives `command`, after its first line,
-/// `None` when it lets the command run.
-fn refusal(f: &Fixture, command: &str) -> Option<String> {
+/// The line a tracer-only hook runs in place of `command` and the note it
+/// tells the agent, `None` when it lets the command run as written.
+fn rewritten(f: &Fixture, command: &str) -> Option<(String, String)> {
     let run = f.hook("PreToolUse", "claude", &input(f, json!({"tool_name": "Bash", "tool_input": {"command": command}})), &["--tracer-only"], &[]);
     run.ok();
     if run.stdout.is_empty() {
         return None;
     }
-    let answer = run.json();
-    assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny", "{}", run.stdout);
-    let reason = answer["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
-    let rest = reason.strip_prefix("tracer: Claude reads files only through tracer.\nRun this instead: ").unwrap_or_else(|| panic!("{reason}"));
-    Some(rest.to_string())
+    let answer = &run.json()["hookSpecificOutput"];
+    assert!(answer["permissionDecision"].is_null(), "{}", run.stdout);
+    Some((answer["updatedInput"]["command"].as_str().unwrap().to_string(), answer["additionalContext"].as_str().unwrap().to_string()))
 }
 
-/// The `trace` command a tracer-only hook names for `command`.
+/// The `trace` command a tracer-only hook runs for the first read of `command`.
 fn instead(f: &Fixture, command: &str) -> Option<String> {
-    refusal(f, command).map(|rest| rest.lines().next().unwrap_or_default().to_string())
+    let (_, note) = rewritten(f, command)?;
+    let ran = note.strip_prefix("tracer ran `").unwrap_or_else(|| panic!("{note}"));
+    Some(ran.split("` in place of `").next().unwrap().to_string())
 }
 
-/// What the refusal of `command` says the `trace` command leaves out.
+/// What the hook says the `trace` command it ran for `command` leaves out.
 fn left_out(f: &Fixture, command: &str) -> Option<String> {
-    let rest = refusal(f, command)?;
-    let line = rest.lines().nth(1)?.strip_prefix("Left out: ")?;
-    Some(line.split(". trace numbers every line").next().unwrap_or_default().to_string())
+    let (_, note) = rewritten(f, command)?;
+    let after = note.split(" It left out ").nth(1)?;
+    Some(after.split("; `").next().unwrap().to_string())
+}
+
+fn dropped(f: &Fixture, command: &str) -> Option<String> {
+    let (_, note) = rewritten(f, command)?;
+    let after = note.split(" It dropped `").nth(1)?;
+    Some(after.split("`: ").next().unwrap().to_string())
 }
 
 #[test]
-fn tracer_only_refuses_a_raw_read_of_any_file_and_names_the_trace_command() {
+fn tracer_only_runs_a_raw_read_of_any_file_as_the_trace_command() {
     let f = shop();
     let other = Fixture::new();
     other.write("ledger.rs", "fn total() {}\n");
@@ -289,36 +295,108 @@ fn tracer_only_names_the_trace_command_for_each_raw_read() {
 }
 
 #[test]
-fn tracer_only_refuses_a_flag_trace_lacks_and_names_what_it_leaves_out() {
+fn tracer_only_names_what_the_trace_command_it_ran_leaves_out_and_drops() {
     let f = shop();
-    for (command, run, left) in [
-        ("grep -m 1 total src/lib.rs", "trace grep total src/lib.rs", "-m 1"),
-        ("grep -P total src/lib.rs", "trace grep total src/lib.rs", "-P"),
-        ("head -c 10 src/lib.rs", "trace read src/lib.rs", "-c 10"),
-        ("awk '{print $1}' src/lib.rs", "trace read src/lib.rs", "'{print $1}'"),
-        ("sed 's/a/b/' src/lib.rs", "trace read src/lib.rs", "s/a/b/"),
-        ("sed -n '2,+3p' src/lib.rs", "trace read src/lib.rs", "2,+3p"),
-        ("find src -mtime 1", "trace find '*' src", "-mtime 1"),
-        ("git blame -L 2,+3 src/lib.rs", "trace blame src/lib.rs", "-L 2,+3"),
-        ("git diff --name-status", "trace diff", "--name-status"),
-        ("git status --porcelain src | wc -l", "trace status", "src, | wc -l"),
-        ("find src -name '*.rs' | wc -l", "trace find '*.rs' src", "| wc -l"),
-        ("grep -n total src/lib.rs | head -3", "trace grep total src/lib.rs", "| head -3"),
-        ("git -C src log --oneline -S total --all", "trace -C src history --contains total", "--oneline, --all"),
-        ("git log -1 --format=%H", "trace history", "-1, --format %H"),
-        ("tail -n 5 src/lib.rs src/shop.rs", "trace read src/lib.rs src/shop.rs", "-n 5"),
-        ("sed -n 5p src/lib.rs src/shop.rs", "trace read src/lib.rs src/shop.rs", "5p"),
-        ("find src -iname '*.RS'", "trace find '*.RS' src", "-iname, which ignores case"),
+    for (command, run, left, filters) in [
+        ("grep -m 1 total src/lib.rs", "trace grep total src/lib.rs", Some("-m 1"), None),
+        ("grep -P total src/lib.rs", "trace grep total src/lib.rs", Some("-P"), None),
+        ("head -c 10 src/lib.rs", "trace read src/lib.rs", Some("-c 10"), None),
+        ("awk '{print $1}' src/lib.rs", "trace read src/lib.rs", Some("'{print $1}'"), None),
+        ("sed 's/a/b/' src/lib.rs", "trace read src/lib.rs", Some("s/a/b/"), None),
+        ("sed -n '2,+3p' src/lib.rs", "trace read src/lib.rs", Some("2,+3p"), None),
+        ("find src -mtime 1", "trace find '*' src", Some("-mtime 1"), None),
+        ("git blame -L 2,+3 src/lib.rs", "trace blame src/lib.rs", Some("-L 2,+3"), None),
+        ("git diff --name-status", "trace diff", Some("--name-status"), None),
+        ("git status --porcelain src | wc -l", "trace status", Some("src"), Some("| wc -l")),
+        ("find src -name '*.rs' | wc -l", "trace find '*.rs' src", None, Some("| wc -l")),
+        ("grep -n total src/lib.rs | head -3", "trace grep total src/lib.rs", None, Some("| head -3")),
+        ("grep -rl total src | sort | head -3", "trace grep -l total src", None, Some("| sort | head -3")),
+        ("git -C src log --oneline -S total --all", "trace -C src history --contains total", Some("--oneline, --all"), None),
+        ("git log -1 --format=%H", "trace history", Some("-1, --format %H"), None),
+        ("tail -n 5 src/lib.rs src/shop.rs", "trace read src/lib.rs src/shop.rs", Some("-n 5"), None),
+        ("sed -n 5p src/lib.rs src/shop.rs", "trace read src/lib.rs src/shop.rs", Some("5p"), None),
+        ("find src -iname '*.RS'", "trace find '*.RS' src", Some("-iname, which ignores case"), None),
     ] {
         assert_eq!(instead(&f, command).as_deref(), Some(run), "{command}");
-        assert_eq!(left_out(&f, command).as_deref(), Some(left), "{command}");
+        assert_eq!(left_out(&f, command).as_deref(), left, "{command}");
+        assert_eq!(dropped(&f, command).as_deref(), filters, "{command}");
     }
-    let whole = refusal(&f, "grep -m 1 total src/lib.rs").unwrap();
-    assert!(whole.ends_with("`trace grep --help` lists what it takes."), "{whole}");
+    let (_, note) = rewritten(&f, "grep -m 1 total src/lib.rs").unwrap();
+    assert!(note.ends_with("`trace grep --help` lists what that command takes."), "{note}");
     f.write("my dir/notes.txt", "notes\n");
-    let quoted = refusal(&f, "git -C 'my dir' log --all").unwrap();
-    assert!(quoted.starts_with("trace -C 'my dir' history\n"), "{quoted}");
-    assert!(quoted.ends_with("`trace history --help` lists what it takes."), "{quoted}");
+    let (line, note) = rewritten(&f, "git -C 'my dir' log --all").unwrap();
+    assert_eq!(line, "trace -C 'my dir' history");
+    assert!(note.ends_with("`trace history --help` lists what that command takes."), "{note}");
+}
+
+#[test]
+fn tracer_only_rewrites_only_the_reads_of_a_line_and_runs_the_rest_as_written() {
+    let f = shop();
+    let (line, note) = rewritten(&f, "cd src && cat lib.rs; echo done; grep -rn total . | head -3").unwrap();
+    assert_eq!(line, "cd src && trace read lib.rs; echo done; trace grep total .");
+    assert_eq!(
+        note,
+        "tracer ran `trace read lib.rs` in place of `cat lib.rs`.\n\
+         tracer ran `trace grep total .` in place of `grep -rn total . | head -3`. It dropped `| head -3`: trace fits every answer to the 30,000 characters Claude Code shows whole, so narrow the question itself, with a path, a pattern, or a `--lines` window."
+    );
+    assert_eq!(rewritten(&f, "cat src/lib.rs 2>/dev/null").unwrap().0, "trace read src/lib.rs 2>/dev/null", "a redirect of stderr stays");
+}
+
+#[test]
+fn tracer_only_reads_a_head_or_tail_of_trace_read_as_its_line_window_and_drops_any_other_filter() {
+    let f = shop();
+    for (command, line) in [
+        ("trace read src/lib.rs | tail -3", "trace read src/lib.rs --lines 11:13"),
+        ("trace read src/lib.rs | head -n 4", "trace read src/lib.rs --lines 1:4"),
+        ("trace read src/lib.rs --lines 2:9 2>&1 | head -3", "trace read src/lib.rs --lines 2:4"),
+        ("trace read src/lib.rs --lines 2:9 | tail -2", "trace read src/lib.rs --lines 8:9"),
+        ("trace read src/lib.rs | tail -n +12", "trace read src/lib.rs --lines 12:13"),
+        ("trace -C src read lib.rs | tail -1", "trace -C src read lib.rs --lines 13:13"),
+        ("trace grep total src | head -5", "trace grep total src"),
+        ("trace read src/lib.rs | grep total", "trace read src/lib.rs"),
+        ("trace history src/lib.rs 2>&1 | sed -n 1,3p", "trace history src/lib.rs"),
+        ("trace grep total --json | jq .counts", "trace grep total --json --filter .counts"),
+    ] {
+        assert_eq!(rewritten(&f, command).map(|(line, _)| line).as_deref(), Some(line), "{command}");
+    }
+    let (_, note) = rewritten(&f, "trace read src/lib.rs | tail -3").unwrap();
+    assert_eq!(note, "tracer ran `trace read src/lib.rs --lines 11:13` in place of `trace read src/lib.rs | tail -3`. It read `| tail -3` as the `--lines` window it shows.");
+    for command in ["trace grep -l total src | xargs sed -i s/a/b/", "trace grep total src | head -5 > hits.txt", "trace read src/lib.rs | wc -l | tee n.txt > /dev/null"] {
+        assert_eq!(rewritten(&f, command), None, "{command}");
+    }
+}
+
+#[test]
+fn tracer_only_refuses_a_read_inside_a_script_and_names_the_command_to_run_outside_it() {
+    let f = shop();
+    let run = f.hook("PreToolUse", "claude", &input(&f, json!({"tool_name": "Bash", "tool_input": {"command": "bash -c 'cat src/lib.rs | head -3'"}})), &["--tracer-only"], &[]);
+    let answer = &run.json()["hookSpecificOutput"];
+    assert_eq!(answer["permissionDecision"], "deny");
+    assert_eq!(
+        answer["permissionDecisionReason"],
+        "tracer: Claude reads files only through tracer, and this read sits inside a shell script whose quotes tracer can't edit.\nRun this instead, outside the script: trace read src/lib.rs --lines 1:3"
+    );
+}
+
+#[test]
+fn a_subagents_rewritten_read_carries_its_agent_and_codex_is_told_the_line_to_run() {
+    let f = shop();
+    let mut call = input(&f, json!({"tool_name": "Bash", "tool_input": {"command": "cat src/lib.rs"}, "agent_id": "sub-1"}));
+    let answer = f.hook("PreToolUse", "claude", &call, &["--tracer-only"], &[]).json();
+    assert_eq!(answer["hookSpecificOutput"]["updatedInput"]["command"], "trace --agent sub-1 read src/lib.rs");
+    call.as_object_mut().unwrap().remove("agent_id");
+    let codex = f.hook("PreToolUse", "codex", &call, &["--tracer-only"], &[]).json();
+    assert_eq!(codex["hookSpecificOutput"]["permissionDecisionReason"], "tracer: Claude reads files only through tracer.\nRun this instead: trace read src/lib.rs");
+}
+
+#[test]
+fn tracer_only_runs_a_log_of_a_branch_or_range_as_trace_history_of_those_commits() {
+    let f = shop();
+    f.write("src/lib.rs", &format!("{LIB}\n"));
+    f.commit("touch lib");
+    assert_eq!(instead(&f, "git log --oneline -12 HEAD~1..HEAD").as_deref(), Some("trace history 'HEAD~1..HEAD'"));
+    assert_eq!(left_out(&f, "git log --oneline -12 HEAD~1..HEAD").as_deref(), Some("--oneline, -12"));
+    assert_eq!(instead(&f, "git log HEAD~1").as_deref(), Some("trace history 'HEAD~1'"));
 }
 
 #[test]

@@ -442,23 +442,24 @@ fn apply_between<'a>(
     Some(lines[start_idx..end_idx].to_vec())
 }
 
-/// Parse a `L1:L2` range. A malformed or invalid range is a bad argument,
-/// so it exits 2, like every other bad-argument path in this command.
-fn parse_lines(value: &str) -> Result<(i64, i64)> {
-    let re = Regex::new(r"^(\d+):(\d+)$").unwrap();
-    let Some(caps) = re.captures(value) else {
+/// Parse a `--lines` range, `L1:L2`, also written `L1-L2` or `L1,L2`. A
+/// malformed or invalid range is a bad argument, so it exits 2, like every
+/// other bad-argument path in `read` and `blame`.
+pub(crate) fn parse_lines(value: &str) -> Result<(i64, i64)> {
+    let re = Regex::new(r"^(\d+)[:,-](\d+)$").unwrap();
+    let Some(caps) = re.captures(value.trim()) else {
         return Err(crate::process::fail(
             2,
-            format!("Error: expected format L1:L2 (1-indexed inclusive), got '{value}'"),
+            format!("Error: --lines takes the first and last line, 1-indexed and inclusive, as `--lines 80:130`; got '{value}'."),
         ));
     };
     let l1: i64 = caps[1].parse().unwrap();
     let l2: i64 = caps[2].parse().unwrap();
     if l1 < 1 {
-        return Err(crate::process::fail(2, format!("Error: line numbers must be >= 1 (got {l1})")));
+        return Err(crate::process::fail(2, format!("Error: lines start at 1, so `--lines 1:{l2}` reads from the top; got '{value}'.")));
     }
     if l2 < l1 {
-        return Err(crate::process::fail(2, format!("Error: end line {l2} must be >= start line {l1}")));
+        return Err(crate::process::fail(2, format!("Error: --lines {l1}:{l2} ends before it starts; `--lines {l2}:{l1}` reads those lines.")));
     }
     Ok((l1, l2))
 }
@@ -676,16 +677,16 @@ fn render_one(
     let source: String;
     if let Some(r) = revision {
         let Some(m) = resolve_revision(r, &repo_root) else {
-            bail!("unknown git ref '{r}'");
+            bail!("unknown revision '{r}'; a branch, a tag, or a commit id names one, and `trace history` lists recent commits");
         };
         ref_meta = Some(m);
         let Some(s) = load_at_revision(r, &repo_root, &relative) else {
-            bail!("'{relative}' does not exist at ref '{r}'");
+            bail!("'{relative}' does not exist at '{r}'; `trace history {relative}` names the commits that touched it, renames included");
         };
         source = s;
     } else {
         if !file_path.is_file() {
-            bail!("file not found: {file_arg}");
+            bail!("no file {file_arg}; {}", crate::pathval::find_hint(file_path_raw));
         }
         let bytes = std::fs::read(&file_path).with_context(|| format!("cannot read {file_arg}"))?;
         if bytes[..bytes.len().min(8000)].contains(&0) {
@@ -713,7 +714,7 @@ fn render_one(
                     .take(20)
                     .collect();
                 if lines.is_empty() {
-                    bail!("no function '{m}' in {relative}, and the word does not appear in it");
+                    bail!("no function '{m}' in {relative}, and the word does not appear in it; `trace structure {relative}` lists what it declares");
                 }
                 bail!(
                     "no function '{m}' in {relative}; the word appears on lines {} → {} read {relative} --lines {}:{}",
@@ -735,7 +736,7 @@ fn render_one(
                     .map(|((start, _), (end, _))| vec![*start as i64, *end as i64]);
                 lines
             }
-            None => bail!("start anchor '{a}' not found in {relative}"),
+            None => bail!("start anchor '{a}' not found in {relative}; --between matches its anchors as written, and `trace grep -F '{a}' {relative}` searches for it"),
         }
     } else {
         source_lines(&source).collect()
@@ -1039,10 +1040,13 @@ pub fn run(
 ) -> Result<()> {
     let docs_on = docs_enabled(docs_override, as_json);
     if as_diff && revision.is_none() {
-        return Err(crate::process::fail(2, "Error: --diff requires --revision <REV>"));
+        return Err(crate::process::fail(2, "Error: --diff compares the file with a commit, so it needs one: `trace read <file> --diff --revision HEAD`."));
     }
     if lines_arg.is_some() && between.is_some() {
-        return Err(crate::process::fail(2, "Error: --lines and --between are mutually exclusive"));
+        return Err(crate::process::fail(
+            2,
+            "Error: --lines and --between each choose the lines to read, so pass one: `--lines 80:130` or `--between '<start text>' '<end text>'`.",
+        ));
     }
 
     let line_range = lines_arg.map(parse_lines).transpose()?;
@@ -1061,7 +1065,10 @@ pub fn run(
     };
     let method = method_flag.map(str::to_string);
     if method.is_some() && (line_range.is_some() || between.is_some()) {
-        return Err(crate::process::fail(2, "Error: --method is not valid with --lines or --between"));
+        return Err(crate::process::fail(
+            2,
+            "Error: --method reads one whole function, so it takes no --lines or --between; `trace read <file> --method <name>` reads it.",
+        ));
     }
 
     let _delivering = docs_on.then(session::hold);

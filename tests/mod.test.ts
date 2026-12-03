@@ -88,6 +88,14 @@ test('the tracer-only option turns on the refusal', async () => {
   expect(answer).toEqual({ refuse: 'tracer: Claude reads files only through tracer.\nRun this instead: trace read a.ts' })
 })
 
+test('a raw read runs as the trace command trace wrote, with its note', async () => {
+  const tested = testMod(tracer, { projectRoot: ROOT, options: { tracerOnly: true } })
+  const rewritten = { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { command: 'trace read a.ts' }, additionalContext: 'tracer ran `trace read a.ts` in place of `cat a.ts`.' } }
+  fakeTrace(tested, () => ({ stdout: JSON.stringify(rewritten) }))
+
+  expect(await tested.raise.beforeToolCall({ name: 'Bash', input: { command: 'cat a.ts' } })).toEqual({ input: { command: 'trace read a.ts' }, note: 'tracer ran `trace read a.ts` in place of `cat a.ts`.' })
+})
+
 test('a doc trace already sent whole never loads again', async () => {
   const tested = testMod(tracer, { projectRoot: ROOT })
   const held = { hookSpecificOutput: { hookEventName: 'InstructionsLoaded', permissionDecision: 'deny', permissionDecisionReason: 'tracer already sent this doc whole.' } }

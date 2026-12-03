@@ -180,7 +180,7 @@ pub fn run(symbol: &str, limit: usize, as_json: bool) -> Result<Value> {
         })
         .collect();
     if declarations.is_empty() && modules.is_empty() {
-        return Err(crate::process::fail(2, "a property has readers, not callers; tracer does not extract reads"));
+        return Err(crate::process::fail(2, crate::output::property_has_readers(symbol)));
     }
     let declared: HashMap<(&str, &str, i64), usize> = declarations
         .iter()

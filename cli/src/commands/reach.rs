@@ -84,7 +84,16 @@ pub fn run(
     }
     let symbol = match symbol {
         Some(s) if !s.is_empty() => s,
-        _ => return Err(crate::process::fail(2, "Error: pass a SYMBOL or --path <path>.")),
+        _ => {
+            let command = match direction {
+                Direction::Dependents => "usages",
+                Direction::Dependencies => "dependencies",
+            };
+            return Err(crate::process::fail(
+                2,
+                format!("Error: name a symbol, as `trace {command} Parser`, or a file, as `trace {command} --path src/parser.rs`."),
+            ));
+        }
     };
     symbol_mode(direction, symbol, max_depth, as_json)
 }
@@ -180,7 +189,7 @@ fn symbol_mode(direction: Direction, symbol: &str, max_depth: i64, as_json: bool
             .iter()
             .all(|declaration| declaration.declaration.kind == "property")
     {
-        return Err(crate::process::fail(2, "a property has readers, not callers; tracer does not extract reads"));
+        return Err(crate::process::fail(2, crate::output::property_has_readers(symbol)));
     }
 
     // (node_id, label, kind, the file to walk from, source line)

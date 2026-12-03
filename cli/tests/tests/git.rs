@@ -477,9 +477,9 @@ fn history_contains_is_mutually_exclusive_with_file() {
     // history has optional/multi-mode args: argument-conflict and not-found
     // are explicit runtime errors — non-zero exit with a clear stderr
     // message, not the pathval exit-2 path required-arg commands use.
-    assert_ne!(r.code, 0, "expected non-zero exit:\n{}", r.combined());
+    r.code_is(2);
     assert!(
-        r.combined().contains("mutually exclusive"),
+        r.combined().contains("--contains searches every commit, so it takes no file or symbol; `trace history <file> <symbol>` reads one function's history."),
         "{}",
         r.combined()
     );
@@ -489,8 +489,51 @@ fn history_contains_is_mutually_exclusive_with_file() {
 fn history_missing_file_fails_with_clear_error() {
     let f = repo_with_history();
     let r = f.trace(&["history", "no_such_file.py"]);
-    assert_ne!(r.code, 0, "expected non-zero exit:\n{}", r.combined());
-    assert!(r.combined().contains("file not found"), "{}", r.combined());
+    r.code_is(2);
+    assert!(
+        r.combined().contains(
+            "Error: `no_such_file.py` is neither a file nor a revision this repository knows. Name a file, as `trace history src/main.rs`, or commits, as `trace history main..HEAD`"
+        ),
+        "{}",
+        r.combined()
+    );
+}
+
+#[test]
+fn history_of_a_revision_range_lists_its_commits_and_the_files_they_changed() {
+    let f = repo_with_history();
+    f.write("other.py", "def gamma():\n    return 4\n");
+    f.commit("add gamma");
+    let r = f.trace(&["history", "HEAD~2..HEAD"]);
+    r.ok();
+    assert!(r.stdout.starts_with("Commits in HEAD~2..HEAD: 2\n\n"), "{}", r.stdout);
+    assert!(r.stdout.contains(": add gamma\n  added        other.py\n"), "{}", r.stdout);
+    assert!(r.stdout.contains(": bump alpha, add beta\n  modified     mod.py\n"), "{}", r.stdout);
+    assert!(!r.stdout.contains(": add alpha\n"), "the range leaves out the commit before it: {}", r.stdout);
+    assert!(r.stdout.contains("Files the commits changed: 2\n  mod.py  · 1 commit") && r.stdout.contains("  other.py  · 1 commit"), "{}", r.stdout);
+    let json = f.trace(&["history", "HEAD~2..HEAD", "--json"]).json();
+    assert_eq!(json["counts"]["commits"], 2);
+    assert_eq!(json["results"][0]["subject"], "add gamma");
+    assert_eq!(json["results"][0]["files"], serde_json::json!([{"status": "added", "path": "other.py"}]));
+    assert!(json["context"]["files"]["mod.py"]["lines"].is_number(), "each changed file carries its facts: {json}");
+    let head = f.trace(&["history"]);
+    head.ok();
+    assert!(head.stdout.starts_with("Commits reachable from HEAD: 3\n"), "{}", head.stdout);
+}
+
+#[test]
+fn history_of_a_branch_shows_its_newest_29_commits_and_no_trim_shows_more() {
+    let f = Fixture::new();
+    for n in 0..31 {
+        f.write("count.txt", &format!("{n}\n"));
+        f.commit(&format!("count {n}"));
+    }
+    let r = f.trace(&["history"]);
+    r.ok();
+    assert!(r.stdout.starts_with("Commits reachable from HEAD: 31, the newest 29 shown\n"), "{}", r.stdout);
+    assert!(r.stdout.contains(": count 2\n") && !r.stdout.contains(": count 1\n"), "{}", r.stdout);
+    let all = f.trace(&["history", "--no-trim"]);
+    assert!(all.stdout.starts_with("Commits reachable from HEAD: 31\n") && all.stdout.contains(": count 0\n"), "{}", all.stdout);
 }
 
 #[test]
@@ -619,9 +662,9 @@ fn blame_symbol_and_lines_mutually_exclusive() {
     let r = f.trace(&["blame", "mod.py", "beta", "--lines", "1:2"]);
     // blame, like history, reports argument-conflict and unknown-symbol as
     // explicit runtime errors: non-zero exit with a clear stderr message.
-    assert_ne!(r.code, 0, "expected non-zero exit:\n{}", r.combined());
+    r.code_is(2);
     assert!(
-        r.combined().contains("mutually exclusive"),
+        r.combined().contains("pass one: `trace blame mod.py beta` or `trace blame mod.py --lines 1:2`."),
         "{}",
         r.combined()
     );
@@ -631,8 +674,12 @@ fn blame_symbol_and_lines_mutually_exclusive() {
 fn blame_unknown_symbol_fails_with_clear_error() {
     let f = repo_with_history();
     let r = f.trace(&["blame", "mod.py", "no_such_symbol"]);
-    assert_ne!(r.code, 0, "expected non-zero exit:\n{}", r.combined());
-    assert!(r.combined().contains("not found"), "{}", r.combined());
+    r.code_is(2);
+    assert!(
+        r.combined().contains("Error: mod.py declares no 'no_such_symbol'; `trace structure mod.py` lists what it declares."),
+        "{}",
+        r.combined()
+    );
 }
 
 #[test]
@@ -1605,9 +1652,9 @@ fn history_commit_mode_returns_the_whole_commit() {
     );
 
     let unknown = f.trace(&["history", "--commit", "no_such_ref_zzz"]);
-    assert_ne!(unknown.code, 0, "an unknown ref must fail loud");
+    unknown.code_is(2);
     assert!(
-        unknown.combined().contains("commit not found"),
+        unknown.combined().contains("Error: no commit 'no_such_ref_zzz'; a branch, a tag, or a commit id names one, and `trace history` lists recent commits."),
         "{}",
         unknown.combined()
     );

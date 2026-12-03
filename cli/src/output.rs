@@ -231,8 +231,16 @@ pub fn closing_room(of: usize, unit: &str) -> usize {
 /// a call started outside the target repository reads as "this does not exist".
 pub fn not_declared(symbol: &str, repo_root: &std::path::Path) -> String {
     format!(
-        "Symbol '{symbol}' not declared anywhere in {}. Name another repository with trace -C <repository>.",
-        repo_root.display()
+        "Symbol '{symbol}' not declared anywhere in {}. Name another repository with trace -C <repository>, or find where the word appears with `trace grep -w {}`.",
+        repo_root.display(),
+        crate::shell::quote(symbol)
+    )
+}
+
+pub fn property_has_readers(symbol: &str) -> String {
+    format!(
+        "a property has readers, not callers; tracer does not extract reads, so `trace grep -w {}` finds where it is read.",
+        crate::shell::quote(symbol.rsplit([':', '.', '\\']).next().unwrap_or(symbol))
     )
 }
 
@@ -278,7 +286,7 @@ pub fn document(query: Value, context: Value, results: Value, counts: Value) -> 
 /// `--filter` operates on JSON, so it requires `--json`.
 pub fn guard(as_json: bool, filter: Option<&str>) -> Result<()> {
     if filter.is_some() && !as_json {
-        bail!("--filter requires --json");
+        bail!("--filter requires --json, because it runs on the JSON answer: add --json to the command");
     }
     Ok(())
 }

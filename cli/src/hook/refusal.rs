@@ -1,7 +1,11 @@
 //! `--tracer-only`: a shell command that reads, searches, or lists a file or
-//! folder without tracer is refused, whatever its flags, and the refusal
-//! names the nearest `trace` command and what it leaves out. So is `trace`
-//! output piped into a filter, which throws its context away.
+//! folder without tracer runs as the nearest `trace` command in the same
+//! call, whatever its flags, and the agent is told what ran in its place and
+//! what it left out. A text filter piped after `trace`, or after the read it
+//! replaced, is dropped, because trace fits every answer itself; `head` or
+//! `tail` after `trace read` of one file reads that window of the file. A
+//! read inside a `-c` script, which no edit reaches without breaking the
+//! script's quotes, is refused and names the command instead.
 //!
 //! A command whose output Claude never reads runs: one whose output goes to
 //! a file, a command substitution, or a condition, and one piped into a
@@ -36,71 +40,247 @@ impl Instead {
     }
 }
 
-/// The refusal for `line` run in `cwd`, `None` when it reads nothing raw
-/// that tracer answers.
-pub fn refusal(line: &str, cwd: &Path) -> Option<String> {
+pub enum Outcome {
+    Rewritten { line: String, note: String },
+    Refused(String),
+}
+
+struct Edit {
+    start: usize,
+    end: usize,
+    text: String,
+    note: String,
+}
+
+pub fn outcome(line: &str, cwd: &Path) -> Option<Outcome> {
     let commands = shell::commands(line);
-    let consumer = |at: usize| commands.iter().find(|other| other.input == Some(at));
-    let read_by_claude = |mut at: usize| {
-        while let Some(next) = commands.iter().position(|other| other.input == Some(at)) {
-            let reader = &commands[next];
-            if reader.redirected || reader.program() == "jq" || !FILTERS.contains(&reader.program()) {
-                return false;
-            }
-            at = next;
+    let mut edits: Vec<Edit> = Vec::new();
+    for at in 0..commands.len() {
+        let start = commands[at].span.0;
+        if edits.iter().any(|edit| (edit.start..edit.end).contains(&start)) {
+            continue;
         }
-        true
+        match edit(line, &commands, at, cwd) {
+            Some(Ok(edit)) => edits.push(edit),
+            Some(Err(refusal)) => return Some(Outcome::Refused(refusal)),
+            None => {}
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let note = edits.iter().map(|edit| edit.note.as_str()).collect::<Vec<_>>().join("\n");
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
+    let mut rewritten = line.to_string();
+    for edit in &edits {
+        rewritten.replace_range(edit.start..edit.end, &edit.text);
+    }
+    Some(Outcome::Rewritten { line: rewritten, note })
+}
+
+fn edit(line: &str, commands: &[Command], at: usize, cwd: &Path) -> Option<Result<Edit, String>> {
+    let command = &commands[at];
+    let source = command.input.and_then(|at| commands.get(at));
+    if let (Some(trace), Some(from)) = (source.filter(|source| source.program() == "trace"), command.input) {
+        return piped_trace(line, commands, trace, from, cwd);
+    }
+    if command.fed || command.redirected || !read_by_claude(commands, at) {
+        return None;
+    }
+    let base = cwd.join(&command.folder);
+    let given = |reader: &Command, file: String| {
+        let mut given = reader.clone();
+        given.argv.push(file);
+        given
     };
-    commands.iter().enumerate().find_map(|(at, command)| {
-        let source = command.input.and_then(|at| commands.get(at));
-        if let Some(trace) = source.filter(|source| source.program() == "trace") {
-            return FILTERS
-                .contains(&command.program())
-                .then(|| message(&[filtered(&trace.argv, command.program(), command.args())], &[]));
-        }
-        if command.fed || command.redirected || !read_by_claude(at) {
+    if let (Some(file), Some(next)) = (plain_file(command), commands.iter().find(|other| other.input == Some(at))) {
+        if (Scope { base: base.clone(), piped: false }).replacement(&given(next, file)).is_some() {
             return None;
         }
-        let base = cwd.join(&command.folder);
-        let given = |reader: &Command, file: String| {
-            let mut given = reader.clone();
-            given.argv.push(file);
-            given
-        };
-        if let (Some(file), Some(next)) = (plain_file(command), consumer(at)) {
-            if (Scope { base: base.clone(), piped: false }).replacement(&given(next, file)).is_some() {
-                return None;
-            }
+    }
+    let cat = source.filter(|source| plain_file(source).is_some());
+    let instead = match cat.and_then(plain_file) {
+        Some(file) => Scope { base, piped: false }.replacement(&given(command, file)),
+        None => Scope { base, piped: source.is_some() }.replacement(command),
+    }?;
+    let chain = downstream(commands, at);
+    let dropped: Vec<String> = chain.iter().map(|&next| format!("| {}", shell::join(&commands[next].argv))).collect();
+    let end = match chain.last() {
+        Some(&last) => commands[last].part_end,
+        None => Some(command.span.1),
+    };
+    let start = cat.map_or(command.span.0, |cat| cat.span.0);
+    let text = instead.run.join(" ");
+    match end.filter(|_| !command.scripted) {
+        Some(end) => {
+            let note = format!("{}{}{}", ran(&text, &line[start..end]), left_out(&instead), dropped_note(&dropped));
+            Some(Ok(Edit { start, end, text, note }))
         }
-        let mut instead = match source.and_then(plain_file) {
-            Some(file) => Scope { base, piped: false }.replacement(&given(command, file)),
-            None => Scope { base, piped: source.is_some() }.replacement(command),
-        }?;
-        instead.left_out.extend(downstream(&commands, at));
-        Some(message(&instead.run, &instead.left_out))
+        None => Some(Err(refusal(&text, &instead, &dropped))),
+    }
+}
+
+fn piped_trace(line: &str, commands: &[Command], trace: &Command, from: usize, cwd: &Path) -> Option<Result<Edit, String>> {
+    let chain = downstream(commands, from);
+    let jq = chain.iter().any(|&next| commands[next].program() == "jq");
+    if (jq && chain.len() > 1) || chain.iter().any(|&next| commands[next].redirected || !FILTERS.contains(&commands[next].program())) {
+        return None;
+    }
+    let first = &commands[*chain.first()?];
+    let dropped: Vec<String> = chain.iter().map(|&next| format!("| {}", shell::join(&commands[next].argv))).collect();
+    let plain = !trace.argv.iter().any(|word| word.contains(['$', '`']));
+    let (text, why) = match (jq, plain) {
+        (true, true) => (
+            filtered(&trace.argv, first.program(), first.args()),
+            format!(" It ran `{}` inside trace as `--filter`, which keeps the facts tracer adds to the JSON.", dropped[0]),
+        ),
+        _ => match window(trace, first, &cwd.join(&trace.folder)).filter(|_| plain && chain.len() == 1) {
+            Some(words) => (shell::join(&words), format!(" It read `{}` as the `--lines` window it shows.", dropped[0])),
+            None => (line[trace.span.0..trace.span.1].to_string(), dropped_note(&dropped)),
+        },
+    };
+    let end = commands[*chain.last()?].part_end.filter(|_| !trace.scripted);
+    Some(match end {
+        Some(end) => Ok(Edit { start: trace.span.0, end, note: format!("{}{why}", ran(&text, &line[trace.span.0..end])), text }),
+        None => Err(refusal(&text, &Instead::new(Vec::new(), Vec::new()), &dropped)),
     })
 }
 
-fn message(run: &[String], left_out: &[String]) -> String {
-    let mut text = format!("tracer: Claude reads files only through tracer.\nRun this instead: {}", run.join(" "));
-    if !left_out.is_empty() {
-        let command = run.get(if run.get(1).is_some_and(|word| word == "-C") { 3 } else { 1 });
-        text.push_str(&format!(
-            "\nLeft out: {}. trace numbers every line and fits every answer to the 30,000 characters Claude Code shows whole; `trace {} --help` lists what it takes.",
-            left_out.join(", "),
-            command.map_or("read", String::as_str),
-        ));
+fn window(trace: &Command, filter: &Command, base: &Path) -> Option<Vec<String>> {
+    let words = trace.args();
+    let mut base = base.to_path_buf();
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        match word.as_str() {
+            "-C" => {
+                base = base.join(words.get(at + 1)?);
+                at += 2;
+            }
+            "--agent" | "--filter" => at += 2,
+            "--no-trim" => at += 1,
+            word if word.starts_with("--agent=") => at += 1,
+            word if word.starts_with('-') => return None,
+            _ => break,
+        }
     }
-    text
+    if words.get(at)? != "read" {
+        return None;
+    }
+    let parsed = Parsed::of(&words[at + 1..], &["--lines", "--revision"]);
+    let mut lines = None;
+    let mut kept = Vec::new();
+    for (flag, value) in &parsed.flags {
+        match flag.as_str() {
+            "--lines" => lines = Some(range(value.as_deref()?)?),
+            "--revision" | "--docs" | "--no-trim" => kept.extend(std::iter::once(flag.clone()).chain(value.clone())),
+            _ => return None,
+        }
+    }
+    let [file] = parsed.words.as_slice() else {
+        return None;
+    };
+    let revision = parsed.flags.iter().any(|(flag, _)| flag == "--revision");
+    let total = || (!revision).then(|| Scope { base: base.clone(), piped: false }.line_count(file)).flatten();
+    let (from, to) = match (count(filter)?, lines) {
+        (Tail::Last(count), Some((from, to))) if filter.program() == "head" => (from, to.min(from + count.max(1) - 1)),
+        (Tail::Last(count), None) if filter.program() == "head" => (1, count.max(1)),
+        (Tail::Last(count), Some((from, to))) => (from.max((to + 1).saturating_sub(count)), to),
+        (Tail::Last(count), None) => {
+            let total = total()?;
+            ((total + 1).saturating_sub(count).max(1), total)
+        }
+        (Tail::From(line), Some((from, to))) => (from.max(line), to),
+        (Tail::From(line), None) => (line.max(1), total()?),
+    };
+    if from > to {
+        return None;
+    }
+    let mut run: Vec<String> = std::iter::once("trace".to_string()).chain(words[..at].iter().cloned()).collect();
+    run.extend(["read".to_string(), file.clone(), "--lines".into(), format!("{from}:{to}")]);
+    run.extend(kept);
+    Some(run)
 }
 
-fn downstream(commands: &[Command], mut at: usize) -> Vec<String> {
-    let mut left = Vec::new();
+fn count(filter: &Command) -> Option<Tail> {
+    let head = match filter.program() {
+        "head" => true,
+        "tail" => false,
+        _ => return None,
+    };
+    let parsed = Parsed::of(filter.args(), &["-n", "--lines"]);
+    if !parsed.words.is_empty() {
+        return None;
+    }
+    let mut kept = Tail::Last(10);
+    for (flag, value) in &parsed.flags {
+        kept = match flag.as_str() {
+            "-n" | "--lines" if head => Tail::Last(number(value.as_deref()?)?),
+            "-n" | "--lines" => tail_window(value.as_deref()?)?,
+            flag => Tail::Last(number(&flag[1..])?),
+        };
+    }
+    Some(kept)
+}
+
+fn read_by_claude(commands: &[Command], mut at: usize) -> bool {
     while let Some(next) = commands.iter().position(|other| other.input == Some(at)) {
-        left.push(format!("| {}", shell::join(&commands[next].argv)));
+        let reader = &commands[next];
+        if reader.redirected || reader.program() == "jq" || !FILTERS.contains(&reader.program()) {
+            return false;
+        }
         at = next;
     }
-    left
+    true
+}
+
+fn downstream(commands: &[Command], mut at: usize) -> Vec<usize> {
+    let mut chain = Vec::new();
+    while let Some(next) = commands.iter().position(|other| other.input == Some(at)) {
+        chain.push(next);
+        at = next;
+    }
+    chain
+}
+
+fn ran(text: &str, old: &str) -> String {
+    format!("tracer ran `{text}` in place of `{}`.", old.trim())
+}
+
+fn left_out(instead: &Instead) -> String {
+    match instead.left_out.is_empty() {
+        true => String::new(),
+        false => format!(" It left out {}; `{} --help` lists what that command takes.", instead.left_out.join(", "), subcommand(&instead.run)),
+    }
+}
+
+fn dropped_note(dropped: &[String]) -> String {
+    match dropped.is_empty() {
+        true => String::new(),
+        false => format!(
+            " It dropped `{}`: trace fits every answer to the 30,000 characters Claude Code shows whole, so narrow the question itself, with a path, a pattern, or a `--lines` window.",
+            dropped.join(" ")
+        ),
+    }
+}
+
+fn subcommand(run: &[String]) -> String {
+    let at = if run.get(1).is_some_and(|word| word == "-C") { 3 } else { 1 };
+    format!("trace {}", run.get(at).map_or("read", String::as_str))
+}
+
+fn refusal(text: &str, instead: &Instead, dropped: &[String]) -> String {
+    let mut message = format!(
+        "tracer: Claude reads files only through tracer, and this read sits inside a shell script whose quotes tracer can't edit.\nRun this instead, outside the script: {text}"
+    );
+    let left: Vec<String> = instead.left_out.iter().chain(dropped).cloned().collect();
+    if !left.is_empty() {
+        message.push_str(&format!(
+            "\nLeft out: {}. trace fits every answer to the 30,000 characters Claude Code shows whole; `{} --help` lists what it takes.",
+            left.join(", "),
+            subcommand(&text.split(' ').map(str::to_string).collect::<Vec<_>>()),
+        ));
+    }
+    message
 }
 
 /// The one file `cat <file>` prints, which a reader it pipes into reads.
@@ -552,6 +732,11 @@ impl Scope {
         Some(Instead::new(run, left_out))
     }
 
+    fn is_revisions(&self, word: &str) -> bool {
+        let sides: Vec<&str> = word.split("..").map(|side| side.trim_start_matches('.')).filter(|side| !side.is_empty()).collect();
+        !word.starts_with('-') && !sides.is_empty() && sides.iter().all(|side| self.is_commit(side))
+    }
+
     fn is_commit(&self, word: &str) -> bool {
         crate::cache::worktree_root_for(&self.path(".")).is_some_and(|root| {
             crate::git_activity::git_output(&root, ["rev-parse", "--verify", "--quiet", &format!("{word}^{{commit}}")])
@@ -866,6 +1051,7 @@ impl Scope {
             }
         }
         let (files, others): (Vec<&String>, Vec<&String>) = parsed.words.iter().partition(|word| !is_glob(word) && self.names(word, false));
+        let (revisions, others): (Vec<&String>, Vec<&String>) = others.into_iter().partition(|word| self.is_revisions(word));
         left_out.extend(others.iter().map(|word| shell::quote(word)));
         let traced = function.as_deref().and_then(|function| {
             let (name, file) = function.strip_prefix(':')?.split_once(':')?;
@@ -874,21 +1060,28 @@ impl Scope {
         let run = match (contains, traced) {
             (Some((text, regex)), _) => {
                 left_out.extend(function.iter().map(|function| format!("-L {}", shell::quote(function))));
-                left_out.extend(files.iter().map(|file| shell::quote(file)));
+                left_out.extend(files.iter().chain(&revisions).map(|word| shell::quote(word)));
                 let mut run = vec!["trace".to_string(), "history".into(), "--contains".into(), shell::quote(&text)];
                 run.extend(regex.then(|| "--regex".to_string()));
                 run
             }
             (None, Some((name, file))) => {
-                left_out.extend(files.iter().map(|file| shell::quote(file)));
+                left_out.extend(files.iter().chain(&revisions).map(|word| shell::quote(word)));
                 vec!["trace".into(), "history".into(), shell::quote(&file), shell::quote(&name)]
             }
             (None, None) => {
                 left_out.extend(function.iter().map(|function| format!("-L {}", shell::quote(function))));
                 let mut run = vec!["trace".to_string(), "history".into()];
-                if let Some((file, rest)) = files.split_first() {
-                    run.push(shell::quote(file));
-                    left_out.extend(rest.iter().map(|file| shell::quote(file)));
+                match (files.split_first(), revisions.split_first()) {
+                    (Some((file, rest)), _) => {
+                        run.push(shell::quote(file));
+                        left_out.extend(rest.iter().chain(&revisions).map(|word| shell::quote(word)));
+                    }
+                    (None, Some((range, rest))) => {
+                        run.push(shell::quote(range));
+                        left_out.extend(rest.iter().map(|word| shell::quote(word)));
+                    }
+                    (None, None) => {}
                 }
                 run
             }

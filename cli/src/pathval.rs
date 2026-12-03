@@ -89,5 +89,18 @@ pub fn report(path: &Path, arg: &str, why: &str) {
 /// "Invalid value for 'ARG': 'path' why": one recognizable diagnostic for
 /// every bad path argument.
 fn invalid(path: &Path, arg: &str, why: &str) -> String {
-    format!("Error: Invalid value for '{}': '{}' {}", arg, path.display(), why)
+    let next = match why {
+        "is a file" => format!("; `trace read {}` reads it", crate::shell::quote(&path.to_string_lossy())),
+        why if why.starts_with("does not exist at") => {
+            format!("; `trace history {}` names the commits that touched it", crate::shell::quote(&path.to_string_lossy()))
+        }
+        why if why.starts_with("does not exist") => format!("; {}", find_hint(path)),
+        _ => String::new(),
+    };
+    format!("Error: Invalid value for '{}': '{}' {}{next}", arg, path.display(), why)
+}
+
+pub fn find_hint(path: &Path) -> String {
+    let name = path.file_name().map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
+    format!("`trace find {}` finds a path by its name", crate::shell::quote(&format!("*{name}*")))
 }
