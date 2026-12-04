@@ -40,13 +40,13 @@ Template:
   trace docs reset [--source <s>]
   trace diff [paths...] [--base <rev>] [--symbols]
   trace status [--state added|renamed|modified|deleted|untracked]
-  trace history [<file>|<revisions>] [<symbol>] [--contains <pattern>] [--regex] [--commit <rev>]
+  trace history [<file>|<revisions>] [<symbol>] [--contains <pattern>] [--regex] [--commit <rev>] [--limit <n>]
   trace blame <file> [<symbol>] [--lines L1:L2]
   ```
 
 IF a trace call is slower than expected:
 ### Time its phases with `TRACE_TIMING=1`
-`TRACE_TIMING=1 trace <cmd>` prints one line per phase to stderr in microseconds: the freshness sweep, every git subprocess as `timing git <first two args>`, facts, render, and total. Stdout is unchanged.
+`TRACE_TIMING=1 trace <cmd>` prints one line per phase to stderr in microseconds: the freshness sweep, every git subprocess as `timing git <first two args>`, facts, render, and total.
 
 IF passing more than one path to `trace context`:
 ### Add `--no-record`

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.2
+
+- `trace history --limit N` shows the newest N commits of a branch, a range, a file, or a function. With "Claude reads files only through tracer" on, `git log -1` runs as `trace history --limit 1` and answers with one commit, where it printed 29 commits and their files, about 20,000 characters. `-n N`, `--max-count N`, and `--skip` carry over the same way.
+- tracer builds clean under clippy from Rust 1.95.
+
 ## 0.12.1
 
 - With "Claude reads files only through tracer" on, a command whose filter the `trace` answer can't show runs as written, where tracer ran its `trace` command without the filter and answered another question. `find . -mmin -20` listed every file, and an agent reported a mass rewrite that never happened. So do `find -iname`, `-newer`, `-size`, or two `-name`s joined by `-o`, `grep -L`, `git grep --cached`, `rg --files --hidden`, `git log --author`, `--since`, `--grep`, or `--all`, `git blame <ref>`, `git diff <ref>`, `git diff -S`, and `git status --ignored`. tracer still leaves out a flag whose effect its answer shows, such as a depth, a count, a format, or an excluded path, and names it in the note.
