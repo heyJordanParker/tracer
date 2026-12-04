@@ -8097,11 +8097,11 @@ function defineMod(definition) {
   return definition;
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-tracer-m1pnIL/release/src/mod.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-tracer-N7qe1P/release/src/mod.ts
 var options = {
   tracerOnly: option.toggle({
     title: "Claude reads files only through tracer",
-    description: "Claude's grep, cat, ls, find, and git reads run as tracer commands, whatever their flags, so every read comes with what tracer knows about the file.",
+    description: "Claude's grep, cat, ls, find, and git reads run as tracer commands, so every read comes with what tracer knows about the file.",
     default: false
   })
 };
@@ -8150,7 +8150,7 @@ async function hook(mod, event, { deadline }, input) {
 `).at(-1) ?? ""}`);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-tracer-m1pnIL/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-tracer-N7qe1P/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, tracer, options);
 }

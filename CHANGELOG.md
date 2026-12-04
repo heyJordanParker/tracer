@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.1
+
+- With "Claude reads files only through tracer" on, a command whose filter the `trace` answer can't show runs as written, where tracer ran its `trace` command without the filter and answered another question. `find . -mmin -20` listed every file, and an agent reported a mass rewrite that never happened. So do `find -iname`, `-newer`, `-size`, or two `-name`s joined by `-o`, `grep -L`, `git grep --cached`, `rg --files --hidden`, `git log --author`, `--since`, `--grep`, or `--all`, `git blame <ref>`, `git diff <ref>`, `git diff -S`, and `git status --ignored`. tracer still leaves out a flag whose effect its answer shows, such as a depth, a count, a format, or an excluded path, and names it in the note.
+- `git diff <ref>...HEAD` runs as `trace diff --base <ref>`, the same comparison. `grep -P` reads its pattern as the extended expression it is, where a group or `|` read as a literal character.
+
 ## 0.12.0
 
 - With "Claude reads files only through tracer" on, a raw read, search, or listing runs as the nearest `trace` command in the same call, where it was refused and Claude spent a turn typing that command back. Over 70 hours on one machine, 3,712 Bash calls were refused, 7.7% of all of them, each costing a median 5.1 seconds before the next call. The rest of the command line runs as written, and Claude gets a note: `tracer ran <trace command> in place of <command>.`, with each flag that command left out and each filter it dropped. A read inside a `bash -c` script is still refused, and names the command to run outside it.
