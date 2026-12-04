@@ -129,7 +129,7 @@ fn rename_chain(repo_root: &Path, relative: &str) -> Vec<String> {
     chain
 }
 
-fn whole_file_payload(file: &Path, repo_root: &Path) -> Value {
+fn whole_file_payload(file: &Path, repo_root: &Path, limit: Option<usize>) -> Value {
     let relative = cache::relative_to_root(file, repo_root);
     let activity_map = git_activity::bulk_cached(repo_root);
     let activity = activity_map
@@ -149,7 +149,7 @@ fn whole_file_payload(file: &Path, repo_root: &Path) -> Value {
         "top_author": activity.top_author,
         "working_state": activity.working_state,
         "present_in": activity.present_in,
-        "recent_commits": recent_commits(repo_root, &relative, RECENT_COMMITS),
+        "recent_commits": recent_commits(repo_root, &relative, limit.map_or(RECENT_COMMITS, |n| n as i64)),
         "top_blame_authors": blame_top_authors(repo_root, file, 5),
         "rename_chain": rename_chain(repo_root, &relative),
         "co_changed": activity.co_changed.iter()
@@ -358,12 +358,13 @@ fn is_revisions(spec: &str, repo_root: &Path) -> bool {
         && git_activity::git_output(repo_root, ["rev-list", "--count", spec, "--"]).is_ok_and(|output| output.status.success())
 }
 
-fn range_payload(spec: &str, repo_root: &Path) -> Result<Value> {
+fn range_payload(spec: &str, repo_root: &Path, limit: Option<usize>) -> Result<Value> {
     let count = git_activity::git_output(repo_root, ["rev-list", "--count", spec, "--"])?;
     let total: u64 = String::from_utf8_lossy(&count.stdout).trim().parse().unwrap_or(0);
-    let shown = match spec.contains("..") || crate::output::budget().is_none() {
-        true => RANGE_COMMITS,
-        false => NEWEST_SHOWN,
+    let shown = match (limit, spec.contains("..") || crate::output::budget().is_none()) {
+        (Some(limit), _) => limit,
+        (None, true) => RANGE_COMMITS,
+        (None, false) => NEWEST_SHOWN,
     };
     let limit = format!("-{shown}");
     let log = git_activity::git_output(repo_root, ["log", &limit, "-M", "--name-status", "--date=short", "--pretty=format:%x1e%h%x00%ad%x00%an%x00%s", spec, "--"])?;
@@ -481,8 +482,8 @@ fn render_range(p: &Value, files: &[(String, usize, Option<Facts>)], repo_root: 
     Ok(())
 }
 
-fn range(spec: &str, repo_root: &Path, as_json: bool) -> Result<Value> {
-    let payload = range_payload(spec, repo_root)?;
+fn range(spec: &str, repo_root: &Path, limit: Option<usize>, as_json: bool) -> Result<Value> {
+    let payload = range_payload(spec, repo_root, limit)?;
     let touched: Vec<(String, usize)> = serde_json::from_value(payload["touched"].clone()).unwrap_or_default();
     let files = changed_files(&touched, repo_root);
     if !as_json {
@@ -1096,6 +1097,7 @@ pub fn run(
     contains: Option<&str>,
     regex: bool,
     commit: Option<&str>,
+    limit: Option<usize>,
     as_json: bool,
 ) -> Result<Value> {
     if let Some(reference) = commit {
@@ -1160,9 +1162,9 @@ pub fn run(
     let here = Path::new(".");
     let root_here = || cache::worktree_root_for(here).unwrap_or_else(|| cache::display_root(here));
     let file = match (file, symbol) {
-        (None, _) => return range("HEAD", &root_here(), as_json),
+        (None, _) => return range("HEAD", &root_here(), limit, as_json),
         (Some(file), _) if file.is_file() => file,
-        (Some(spec), None) if is_revisions(&spec.to_string_lossy(), &root_here()) => return range(&spec.to_string_lossy(), &root_here(), as_json),
+        (Some(spec), None) if is_revisions(&spec.to_string_lossy(), &root_here()) => return range(&spec.to_string_lossy(), &root_here(), limit, as_json),
         (Some(file), Some(symbol)) => {
             return Err(crate::process::fail(
                 2,
@@ -1195,7 +1197,7 @@ pub fn run(
             "mode": "function",
             "file": relative,
             "symbol": sym,
-            "commits": function_history(&repo_root, &relative, sym, FUNCTION_COMMITS)?,
+            "commits": function_history(&repo_root, &relative, sym, limit.map_or(FUNCTION_COMMITS, |n| n as i64))?,
         });
         if !as_json {
             print_with_docs(render_function(&payload), &file_path)?;
@@ -1208,7 +1210,7 @@ pub fn run(
         ));
     }
 
-    let payload = whole_file_payload(&file_path, &repo_root);
+    let payload = whole_file_payload(&file_path, &repo_root, limit);
     if !as_json {
         print_with_docs(render_whole_file(&payload), &file_path)?;
     }

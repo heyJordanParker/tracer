@@ -141,7 +141,7 @@ pub fn ranked_by_reach(
         if matches!(reach, Reach::Importers) {
             if let Some(symbol) = importer.symbol.as_ref() {
                 let file: &str = &importer.file;
-                if named[target].map_or(true, |(known, _)| file < known) {
+                if named[target].is_none_or(|(known, _)| file < known) {
                     named[target] = Some((file, symbol));
                 }
             }

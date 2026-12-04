@@ -534,6 +534,11 @@ fn history_of_a_branch_shows_its_newest_29_commits_and_no_trim_shows_more() {
     assert!(r.stdout.contains(": count 2\n") && !r.stdout.contains(": count 1\n"), "{}", r.stdout);
     let all = f.trace(&["history", "--no-trim"]);
     assert!(all.stdout.starts_with("Commits reachable from HEAD: 31\n") && all.stdout.contains(": count 0\n"), "{}", all.stdout);
+    let newest = f.trace(&["history", "--limit", "1"]);
+    assert!(newest.stdout.starts_with("Commits reachable from HEAD: 31, the newest 1 shown\n"), "{}", newest.stdout);
+    assert!(newest.stdout.contains(": count 30\n") && !newest.stdout.contains(": count 29\n"), "{}", newest.stdout);
+    let file = f.trace(&["history", "count.txt", "--limit", "2"]);
+    assert!(file.stdout.contains("count 29") && !file.stdout.contains("count 28"), "{}", file.stdout);
 }
 
 #[test]

@@ -345,7 +345,7 @@ fn extract_facts(
 #[cfg(unix)]
 fn mtime_ns_of(md: &fs::Metadata) -> i64 {
     use std::os::unix::fs::MetadataExt;
-    md.mtime() as i64 * 1_000_000_000 + md.mtime_nsec() as i64
+    md.mtime() * 1_000_000_000 + md.mtime_nsec()
 }
 #[cfg(not(unix))]
 fn mtime_ns_of(md: &fs::Metadata) -> i64 {

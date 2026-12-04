@@ -409,7 +409,7 @@ fn one(path: &Path, show_hidden: bool, recent: bool, limit: Option<usize>, as_js
                 .collect();
             for (name, _, _) in &rendered {
                 let rel = rel_of(name);
-                if is_source_ext(name) || scc.per_file.get(&rel).is_some() {
+                if is_source_ext(name) || scc.per_file.contains_key(&rel) {
                     batch_rels.insert(rel);
                 }
             }

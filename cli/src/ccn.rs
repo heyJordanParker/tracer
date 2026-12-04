@@ -372,26 +372,14 @@ fn count_decision_nodes(fn_node: Node, spec: &LangSpec) -> i64 {
 /// The bare name of one function node, per language.
 fn bare_name(node: Node, source: &[u8], lang: &str) -> String {
     match lang {
-        "python" => {
-            if node.kind() == "lambda" {
-                return "<lambda>".into();
-            }
-        }
+        "python" if node.kind() == "lambda" => return "<lambda>".into(),
         "ruby" => {
             if matches!(node.kind(), "do_block" | "block" | "lambda") {
                 return "<block>".into();
             }
         }
-        "rust" => {
-            if node.kind() == "closure_expression" {
-                return "<closure>".into();
-            }
-        }
-        "go" => {
-            if node.kind() == "func_literal" {
-                return "<func>".into();
-            }
-        }
+        "rust" if node.kind() == "closure_expression" => return "<closure>".into(),
+        "go" if node.kind() == "func_literal" => return "<func>".into(),
         "typescript" => {
             if let Some(n) = node.child_by_field_name("name") {
                 if let Ok(t) = n.utf8_text(source) {
@@ -415,11 +403,7 @@ fn bare_name(node: Node, source: &[u8], lang: &str) -> String {
             }
             return "<anonymous>".into();
         }
-        "java" => {
-            if node.kind() == "lambda_expression" {
-                return "<lambda>".into();
-            }
-        }
+        "java" if node.kind() == "lambda_expression" => return "<lambda>".into(),
         _ => {}
     }
     node.child_by_field_name("name")

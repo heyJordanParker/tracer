@@ -293,9 +293,9 @@ fn php_header(node: Node, source: &[u8]) -> String {
                 );
             }
             return header;
-        } else if !source
+        } else if source
             .get(node.end_byte().saturating_sub(1)..node.end_byte())
-            .is_some_and(|tail| tail == b";")
+            .is_none_or(|tail| tail != b";")
             && source
                 .get(node.end_byte()..declaration.end_byte())
                 .is_some_and(|tail| tail.contains(&b';'))

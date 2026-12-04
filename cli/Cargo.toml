@@ -4,7 +4,7 @@ exclude = ["tests"]
 
 [package]
 name = "tracer"
-version = "0.12.1"
+version = "0.12.2"
 edition = "2021"
 description = "Code intelligence for coding agents: search, read, and navigate a repository with the facts an agent needs in every answer."
 license = "MIT"
@@ -60,3 +60,6 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+[lints.clippy]
+type_complexity = "allow"

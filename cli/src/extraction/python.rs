@@ -406,6 +406,7 @@ fn python_annotations(node: Node, source: &[u8]) -> Vec<String> {
 ///   - bare `foo()`            → name = "foo"
 ///   - attribute `o.foo()`     → name = "foo"  (last segment)
 ///   - qualified `a.b.foo()`   → name = "foo"
+///
 /// Subscripts and complex callees are skipped — only the last identifier
 /// matters for reference resolution against the declaration index.
 fn walk_references(root: Node, source: &[u8]) -> Vec<Reference> {

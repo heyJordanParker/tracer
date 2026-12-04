@@ -327,8 +327,8 @@ Local code-intelligence command-line interface for Agents working in a repositor
 - `pattern` prefilters candidate files through ripgrep and reports a multi-line match at its anchor line.
 - `diff` reports the worktree by default and takes `--base <REV>`, which diffs against the merge base.
 - `diff` runs in the repository that holds its paths; paths from more than one repository exit 2.
-- `diff` rows carry their changed lines, fitted to the budget.
-- `history <REVISIONS>` lists a range's commits, a branch's newest 29, and each changed file's facts; `--commit <REV>` gives one commit whole, its lines fit to the budget.
+- `diff` rows carry their changed lines, fit to the budget.
+- `history <REVISIONS>` lists a range's commits, a branch's newest 29 or `--limit`, and each changed file's facts; `--commit <REV>` gives a commit whole, fit to the budget.
 - `history --contains` finds the commits, merges left out, that changed how often a string occurs in a file, the rule of `git log -S`. It counts the string once per distinct blob of the commit index, in parallel through `git_activity::blobs`.
 - A blob with a zero byte in its first 8,000 bytes is binary, the way git reads it: it is never counted, and the commit index records it.
 - `history --contains --regex` keeps the changes where either side matches and the blobs differ, then confirms them through `git log -G --no-walk=unsorted --stdin`.

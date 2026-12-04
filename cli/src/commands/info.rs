@@ -445,7 +445,7 @@ fn dir_human(info: &Value, delivery: &mut Delivery) -> String {
                 out.push_str(&format!("        Purpose: {first}\n"));
             }
             if let Some(mut fns) = facts.get(&relative).map(|facts| facts.functions.clone()) {
-                fns.sort_by(|a, b| b.cyclomatic_complexity.cmp(&a.cyclomatic_complexity));
+                fns.sort_by_key(|function| std::cmp::Reverse(function.cyclomatic_complexity));
                 let top: Vec<String> = fns
                     .iter()
                     .take(3)

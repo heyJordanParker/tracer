@@ -110,7 +110,7 @@ pub fn tracked_files(repo_root: &Path, base: Option<&Path>) -> Option<Arc<Tracke
         .filter_map(|(index, path)| {
             base_rel
                 .as_ref()
-                .map_or(true, |base| {
+                .is_none_or(|base| {
                     base.as_os_str().is_empty() || Path::new(path).starts_with(base)
                 })
                 .then_some(index)

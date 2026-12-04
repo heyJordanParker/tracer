@@ -143,7 +143,7 @@ pub fn to_compact<T: serde::Serialize + ?Sized>(value: &T) -> String {
     let mut ser = serde_json::Serializer::with_formatter(
         &mut buf,
         AsciiEscaper {
-            inner: CompactSeparatorFormatter::default(),
+            inner: CompactSeparatorFormatter,
         },
     );
     serde::Serialize::serialize(value, &mut ser).expect("json compact");

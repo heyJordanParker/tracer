@@ -455,6 +455,9 @@ enum Command {
         /// the changed lines.
         #[arg(long = "commit", value_name = "REV")]
         commit: Option<String>,
+        /// Show at most the newest N commits.
+        #[arg(long, value_name = "N", conflicts_with_all = ["contains", "commit"])]
+        limit: Option<usize>,
         #[arg(long)]
         json: bool,
     },
@@ -848,6 +851,7 @@ fn run() -> Result<()> {
             contains,
             regex,
             commit,
+            limit,
             json,
         } => output::run_value(json, filter, || {
             commands::history::run(
@@ -856,6 +860,7 @@ fn run() -> Result<()> {
                 contains.as_deref(),
                 regex,
                 commit.as_deref(),
+                limit,
                 json,
             )
         }),

@@ -323,7 +323,7 @@ fn identity_section(languages: &[repo_context::LanguageRow], unread: Option<&str
     }
     let total_loc: i64 = languages.iter().map(|language| language.code).sum();
     let mut sorted = languages.to_vec();
-    sorted.sort_by(|a, b| b.code.cmp(&a.code));
+    sorted.sort_by_key(|language| std::cmp::Reverse(language.code));
 
     let _ = writeln!(out, "  Lines of code: {total_loc}");
     let _ = writeln!(out, "  Languages:");

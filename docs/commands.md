@@ -68,7 +68,7 @@ A windowed read adds a `calls:` block: each function the window calls, with its 
 |---|---|
 | `trace status [--state added\|renamed\|modified\|deleted\|untracked]` | The working tree's changed files, the most-imported first. |
 | `trace diff [paths] [--base REV] [--symbols]` | What changed as lines, with the declarations each change touched: `changed`, `removed`, `added`, and `touches`. |
-| `trace history [<revisions>]` | The commits of a range such as `main..HEAD`, or a branch's, HEAD's by default, each with the files it changed, and every changed file with its facts. |
+| `trace history [<revisions>] [--limit N]` | The commits of a range such as `main..HEAD`, or a branch's, HEAD's by default, each with the files it changed, and every changed file with its facts. `--limit N` shows the newest N, here and for a file or a function. |
 | `trace history <file> [<symbol>]` | A file's commits, or one function's line history. |
 | `trace history --contains <text> [--regex] [--no-trim]` | The newest 29 commits that added or removed the text, then the oldest, each with the lines and the declaration it changed. `--no-trim` lists every commit. |
 | `trace history --commit <REV>` | One commit in full: message, author, parents, files, and changed lines. |

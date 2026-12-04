@@ -98,7 +98,7 @@ struct Changed {
 }
 
 impl Unread {
-    fn from_start(&self) -> bool {
+    fn at_start(&self) -> bool {
         self.from == self.start
     }
 }
@@ -258,15 +258,15 @@ impl Fitted {
         let whole: Vec<nested_memory::LoadedMemory> = self
             .sent
             .iter()
-            .filter(|(doc, through)| doc.from_start() && *through == doc.total)
+            .filter(|(doc, through)| doc.at_start() && *through == doc.total)
             .map(|(doc, _)| doc.memory.clone())
             .collect();
         delivery.sent(&whole, source);
         for (doc, through) in &self.sent {
-            if (doc.from_start() && *through == doc.total) || *through < doc.from {
+            if (doc.at_start() && *through == doc.total) || *through < doc.from {
                 continue;
             }
-            let first = if doc.from_start() { 1 } else { doc.from };
+            let first = if doc.at_start() { 1 } else { doc.from };
             delivery.seen(
                 Path::new(&doc.memory.path),
                 source,
@@ -296,7 +296,7 @@ fn section(doc: &Unread, through: usize) -> String {
         }
         return out;
     }
-    if doc.from_start() && through == doc.total {
+    if doc.at_start() && through == doc.total {
         return format!("## {}\n\n{}\n", doc.name, lines(doc.start, doc.total).trim());
     }
     let mut out = format!("## {} (L{}-L{through} of {})\n\n{}\n", doc.name, doc.from, doc.total, lines(doc.from, through));
@@ -377,8 +377,7 @@ fn queue_block(queued: &[Unread], again: &str, room: Option<usize>) -> String {
         return String::new();
     }
     let mut out = format!("\n{QUEUED} {again}\n");
-    let mut named = 0;
-    for doc in queued {
+    for (named, doc) in queued.iter().enumerate() {
         let line = queue_line(doc);
         let rest = format!("- {} more\n", queued.len() - named);
         let fits = room.is_none_or(|room| {
@@ -389,7 +388,6 @@ fn queue_block(queued: &[Unread], again: &str, room: Option<usize>) -> String {
             return out;
         }
         out.push_str(&line);
-        named += 1;
     }
     out
 }
@@ -398,7 +396,7 @@ fn queue_line(doc: &Unread) -> String {
     if let Some(changed) = &doc.changed {
         return format!("- {} (changed since sent: {} lines)\n", doc.name, changed.lines.len());
     }
-    if !doc.from_start() {
+    if !doc.at_start() {
         return format!(
             "- {} (L{}-L{} of {} unread)\n",
             doc.name, doc.from, doc.total, doc.total

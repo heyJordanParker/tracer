@@ -234,7 +234,7 @@ fn leading_header_lines(source: &str, file: &str) -> Vec<(usize, usize, Notice)>
             let mut end = number;
             let mut notice = None;
             let mut complete = false;
-            while let Some((current, candidate)) = lines.next() {
+            for (current, candidate) in lines.by_ref() {
                 if has_bare_carriage_return(candidate) {
                     return removed;
                 }

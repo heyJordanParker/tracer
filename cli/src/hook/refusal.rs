@@ -1060,6 +1060,8 @@ impl Scope {
         let parsed = Parsed::of(args, &["-S", "-G", "-L", "-n", "--max-count", "--since", "--until", "--author", "--grep", "--skip", "--date"]);
         let mut contains = None;
         let mut function = None;
+        let mut newest = None;
+        let mut skipped = 0;
         let mut left_out = Vec::new();
         for (flag, value) in &parsed.flags {
             match flag.as_str() {
@@ -1067,11 +1069,16 @@ impl Scope {
                 "-G" if contains.is_none() && value.is_some() => contains = value.clone().map(|text| (text, true)),
                 "-L" if function.is_none() && value.is_some() => function = value.clone(),
                 "--follow" | "--color" | "--no-color" => {}
-                "--oneline" | "--format" | "--pretty" | "-n" | "--max-count" | "--skip" | "--stat" | "--shortstat" | "--numstat" | "--name-only"
+                "-n" | "--max-count" => newest = Some((number(value.as_deref()?)?, flag_text(flag, value))),
+                count if number(&count[1..]).is_some() => newest = Some((number(&count[1..])?, count.to_string())),
+                "--skip" => {
+                    skipped = number(value.as_deref()?)?;
+                    left_out.push(flag_text(flag, value));
+                }
+                "--oneline" | "--format" | "--pretty" | "--stat" | "--shortstat" | "--numstat" | "--name-only"
                 | "--name-status" | "--graph" | "--decorate" | "--no-decorate" | "--abbrev-commit" | "--no-abbrev-commit" | "--abbrev" | "--date"
                 | "--relative-date" | "-p" | "-u" | "--patch" | "--no-patch" | "-s" | "--reverse" | "--topo-order" | "--date-order" | "--no-merges"
                 | "-M" | "--find-renames" | "--full-history" | "--parents" | "--source" => left_out.push(flag_text(flag, value)),
-                count if number(&count[1..]).is_some() => left_out.push(count.to_string()),
                 _ => return None,
             }
         }
@@ -1082,8 +1089,9 @@ impl Scope {
             let (name, file) = function.strip_prefix(':')?.split_once(':')?;
             (!name.is_empty() && !is_glob(file) && self.names(file, false)).then(|| (name.to_string(), file.to_string()))
         });
-        let run = match (contains, traced) {
+        let mut run = match (contains, traced) {
             (Some((text, regex)), _) => {
+                left_out.extend(newest.take().map(|(_, written)| written));
                 left_out.extend(function.iter().map(|function| format!("-L {}", shell::quote(function))));
                 left_out.extend(files.iter().chain(&revisions).map(|word| shell::quote(word)));
                 let mut run = vec!["trace".to_string(), "history".into(), "--contains".into(), shell::quote(&text)];
@@ -1111,6 +1119,9 @@ impl Scope {
                 run
             }
         };
+        if let Some((count, _)) = newest {
+            run.extend(["--limit".to_string(), (count + skipped).to_string()]);
+        }
         Some(Instead::new(run, left_out))
     }
 

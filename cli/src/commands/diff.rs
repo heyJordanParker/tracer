@@ -810,7 +810,7 @@ fn emit_symbol_mode(
             ));
         }
     }
-    rows.sort_by(|a, b| symbol_load_bearing_key(b).cmp(&symbol_load_bearing_key(a)));
+    rows.sort_by_key(|row| std::cmp::Reverse(symbol_load_bearing_key(row)));
 
     let payload = crate::output::document(
         json!({"base": base, "granularity": "symbol"}),

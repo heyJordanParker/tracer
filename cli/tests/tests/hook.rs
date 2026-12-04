@@ -272,7 +272,7 @@ fn tracer_only_names_the_trace_command_for_each_raw_read() {
         ("git blame -L 2,4 src/lib.rs", "trace blame src/lib.rs --lines 2:4".into()),
         ("git show HEAD:src/lib.rs", format!("trace read {lib} --revision HEAD")),
         ("git log -S total", "trace history --contains total".into()),
-        ("git log --oneline -n 5 -- src/lib.rs", "trace history src/lib.rs".into()),
+        ("git log --oneline -n 5 -- src/lib.rs", "trace history src/lib.rs --limit 5".into()),
         ("git log", "trace history".into()),
         ("git show HEAD~1", "trace history --commit 'HEAD~1'".into()),
         ("git grep total -- '*.rs'", "trace grep -g '*.rs' total .".into()),
@@ -315,7 +315,9 @@ fn tracer_only_names_what_the_trace_command_it_ran_leaves_out_and_drops() {
         ("grep -n total src/lib.rs | head -3", "trace grep total src/lib.rs", None, Some("| head -3")),
         ("grep -rl total src | sort | head -3", "trace grep -l total src", None, Some("| sort | head -3")),
         ("git -C src log --oneline -S total", "trace -C src history --contains total", Some("--oneline"), None),
-        ("git log -1 --format=%H", "trace history", Some("-1, --format %H"), None),
+        ("git log -1 --format=%H", "trace history --limit 1", Some("--format %H"), None),
+        ("git log --skip 2 -1", "trace history --limit 3", Some("--skip 2"), None),
+        ("git log -S total -3", "trace history --contains total", Some("-3"), None),
         ("tail -n 5 src/lib.rs src/shop.rs", "trace read src/lib.rs src/shop.rs", Some("-n 5"), None),
         ("sed -n 5p src/lib.rs src/shop.rs", "trace read src/lib.rs src/shop.rs", Some("5p"), None),
     ] {
@@ -396,8 +398,8 @@ fn tracer_only_runs_a_log_of_a_branch_or_range_as_trace_history_of_those_commits
     let f = shop();
     f.write("src/lib.rs", &format!("{LIB}\n"));
     f.commit("touch lib");
-    assert_eq!(instead(&f, "git log --oneline -12 HEAD~1..HEAD").as_deref(), Some("trace history 'HEAD~1..HEAD'"));
-    assert_eq!(left_out(&f, "git log --oneline -12 HEAD~1..HEAD").as_deref(), Some("--oneline, -12"));
+    assert_eq!(instead(&f, "git log --oneline -12 HEAD~1..HEAD").as_deref(), Some("trace history 'HEAD~1..HEAD' --limit 12"));
+    assert_eq!(left_out(&f, "git log --oneline -12 HEAD~1..HEAD").as_deref(), Some("--oneline"));
     assert_eq!(instead(&f, "git log HEAD~1").as_deref(), Some("trace history 'HEAD~1'"));
 }
 
