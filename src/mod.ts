@@ -4,7 +4,7 @@ import { option } from '../node_modules/@cmodjs/core/options.js'
 const options = {
   tracerOnly: option.toggle({
     title: 'Claude reads files only through tracer',
-    description: "Claude's grep, cat, ls, find, and git reads run as tracer commands, whatever their flags, so every read comes with what tracer knows about the file.",
+    description: "Claude's grep, cat, ls, find, and git reads run as tracer commands, so every read comes with what tracer knows about the file.",
     default: false,
   }),
 }

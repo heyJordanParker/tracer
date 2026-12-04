@@ -1,6 +1,6 @@
 {
   "name": "tracer",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "Code intelligence for Claude Code: every file Claude reads, edits, or searches arrives with its declarations, its callers, its git history, and the project docs it has not read yet.",
   "author": {
     "name": "Jordan Parker",
@@ -28,7 +28,7 @@
     "tracerOnly": {
       "type": "boolean",
       "title": "Claude reads files only through tracer",
-      "description": "Claude's grep, cat, ls, find, and git reads run as tracer commands, whatever their flags, so every read comes with what tracer knows about the file.",
+      "description": "Claude's grep, cat, ls, find, and git reads run as tracer commands, so every read comes with what tracer knows about the file.",
       "default": false
     }
   }

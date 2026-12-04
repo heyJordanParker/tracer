@@ -1,7 +1,8 @@
 //! `--tracer-only`: a shell command that reads, searches, or lists a file or
 //! folder without tracer runs as the nearest `trace` command in the same
-//! call, whatever its flags, and the agent is told what ran in its place and
-//! what it left out. A text filter piped after `trace`, or after the read it
+//! call, and the agent is told what ran in its place and what it left out.
+//! It leaves out only a flag whose effect the answer still shows, such as a
+//! depth, a count, a format, or an excluded path. A text filter piped after `trace`, or after the read it
 //! replaced, is dropped, because trace fits every answer itself; `head` or
 //! `tail` after `trace read` of one file reads that window of the file. A
 //! read inside a `-c` script, which no edit reaches without breaking the
@@ -11,7 +12,9 @@
 //! a file, a command substitution, or a condition, and one piped into a
 //! program that is not a text filter, such as `curl` or `git apply`. So does
 //! one tracer has no answer for: `tail -f`, `sed -i`, a binary file, a path
-//! that is neither a file nor a folder, `find -exec`, and a back-reference.
+//! that is neither a file nor a folder, `find -exec`, a back-reference, and
+//! a filter the answer can't show, such as `find -mmin`, `grep -L`, or
+//! `git log --author`.
 
 use crate::shell::{self, Command};
 use std::path::{Path, PathBuf};
@@ -648,7 +651,12 @@ impl Scope {
                 ("-t" | "--type", Some(value)) if rg => flags.extend(["-t".into(), value.clone()]),
                 ("--include", Some(value)) if grep => flags.extend(["-g".into(), value.clone()]),
                 ("--exclude" | "--exclude-dir", Some(value)) if grep => flags.extend(["-g".into(), format!("!{value}")]),
-                _ => left_out.push(flag_text(flag, value)),
+                ("-P" | "--perl-regexp", _) => extended = true,
+                ("-m" | "--max-count" | "-h" | "--no-filename" | "-b" | "--byte-offset" | "--line-buffered" | "-D" | "--devices", _)
+                | ("-d" | "--directories" | "--label" | "-Z" | "--null" | "-p" | "--show-function" | "-W" | "--function-context", _)
+                | ("--untracked" | "--break" | "-T" | "--type-not" | "--max-depth" | "--sort" | "--sortr", _) => left_out.push(flag_text(flag, value)),
+                ("-r" | "--replace", _) if rg => left_out.push(flag_text(flag, value)),
+                _ => return None,
             }
         }
         // grep's and git grep's `-c` counts the lines that match, whatever
@@ -664,7 +672,8 @@ impl Scope {
             .iter()
             .map(|pattern| match (fixed, extended) {
                 (true, _) => Some(regex::escape(pattern)),
-                (false, true) if rg => Some(pattern.clone()),
+                (false, true) if ["(?=", "(?!", "(?<=", "(?<!"].iter().any(|look| pattern.contains(look)) => None,
+                (false, true) if rg => (!has_backreference(pattern)).then(|| pattern.clone()),
                 (false, true) => (!has_backreference(pattern)).then(|| pattern.clone()),
                 (false, false) => basic_as_extended(pattern),
             })
@@ -684,10 +693,10 @@ impl Scope {
             }
             flags.extend(globs.into_iter().flat_map(|glob| ["-g".to_string(), glob]));
             let (revisions, named): (Vec<String>, Vec<String>) = named.into_iter().partition(|word| !self.names(word, true) && self.is_commit(word));
-            let mut revisions = revisions.into_iter();
-            if let Some(revision) = revisions.next() {
-                flags.extend(["--revision".to_string(), revision]);
-                left_out.extend(revisions.map(|revision| shell::quote(&revision)));
+            match revisions.as_slice() {
+                [] => {}
+                [revision] => flags.extend(["--revision".to_string(), revision.clone()]),
+                _ => return None,
             }
             paths = named;
         }
@@ -715,9 +724,13 @@ impl Scope {
         let mut left_out = Vec::new();
         for (flag, value) in &parsed.flags {
             match (flag.as_str(), value) {
-                ("--files", _) => {}
-                ("-g" | "--glob", Some(glob)) if pattern.is_none() => pattern = Some(glob.clone()),
-                _ => left_out.push(flag_text(flag, value)),
+                ("--files" | "--color" | "--colour", _) => {}
+                ("-g" | "--glob", Some(glob)) if pattern.is_none() && !glob.starts_with('!') => pattern = Some(glob.clone()),
+                ("-g" | "--glob", Some(glob)) if glob.starts_with('!') => left_out.push(flag_text(flag, value)),
+                ("-t" | "--type" | "-T" | "--type-not" | "-d" | "--max-depth" | "--sort" | "--sortr" | "-0" | "--null", _) => {
+                    left_out.push(flag_text(flag, value));
+                }
+                _ => return None,
             }
         }
         let bases = match parsed.words.is_empty() {
@@ -884,40 +897,45 @@ impl Scope {
         if !bases.iter().all(|base| self.is_folder(base)) {
             return None;
         }
-        let mut name = None;
+        let mut names: Vec<(&str, String)> = Vec::new();
+        let mut either = false;
         let mut folders = false;
         let mut left_out = Vec::new();
-        let mut rest = args[end..].iter().peekable();
+        let mut rest = args[end..].iter();
         while let Some(arg) = rest.next() {
             match arg.as_str() {
-                "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete" | "-fprint" | "-fprint0" | "-fprintf" | "-fls" => return None,
-                test @ ("-name" | "-iname" | "-path" | "-ipath" | "-wholename" | "-iwholename") if name.is_none() => {
+                test @ ("-name" | "-path" | "-wholename") => {
                     let pattern = rest.next()?;
-                    name = Some(pattern.strip_prefix("./").unwrap_or(pattern).to_string());
-                    if test.starts_with("-i") {
-                        left_out.push(format!("{test}, which ignores case"));
-                    }
+                    names.push((test, pattern.strip_prefix("./").unwrap_or(pattern).to_string()));
                 }
+                "!" | "-not" => match rest.next()?.as_str() {
+                    test @ ("-name" | "-iname" | "-path" | "-ipath" | "-wholename" | "-iwholename") => {
+                        left_out.push(format!("{arg} {test} {}", shell::quote(rest.next()?)));
+                    }
+                    _ => return None,
+                },
                 "-prune" => {
-                    if let Some(pruned) = name.take() {
+                    if let Some((_, pruned)) = names.pop() {
                         left_out.push(format!("{} -prune", shell::quote(&pruned)));
                     }
                 }
                 "-type" => match rest.next()?.as_str() {
                     "f" => {}
                     "d" => folders = true,
-                    other => left_out.push(format!("-type {other}")),
+                    _ => return None,
                 },
-                "-print" | "-print0" => {}
-                flag => {
-                    let value = rest.next_if(|next| !next.starts_with('-') && !matches!(next.as_str(), "(" | ")" | "!"));
-                    left_out.push(match value {
-                        Some(value) => format!("{} {}", shell::quote(flag), shell::quote(value)),
-                        None => shell::quote(flag),
-                    });
-                }
+                depth @ ("-maxdepth" | "-mindepth") => left_out.push(format!("{depth} {}", number(rest.next()?)?)),
+                "-o" | "-or" => either = true,
+                "(" | ")" | "-a" | "-and" | "-print" | "-print0" | "-depth" | "-xdev" | "-mount" | "-follow" | "-noleaf" => {}
+                _ => return None,
             }
         }
+        if either && names.len() > 1 {
+            return None;
+        }
+        let mut names = names.into_iter();
+        let name = names.next().map(|(_, pattern)| pattern);
+        left_out.extend(names.map(|(test, pattern)| format!("{test} {}", shell::quote(&pattern))));
         let mut run = vec!["trace".to_string(), "find".into(), shell::quote(name.as_deref().unwrap_or("*"))];
         run.extend(bases.iter().map(|base| shell::quote(base)));
         if folders {
@@ -974,14 +992,16 @@ impl Scope {
                 ("-L", Some((from, to))) if lines.is_none() && number(from).is_some() && number(to).is_some() => {
                     lines = Some(format!("{from}:{to}"));
                 }
+                _ if matches!(flag.as_str(), "--contents" | "--reverse" | "-S" | "--ignore-rev" | "--ignore-revs-file") => return None,
                 _ => left_out.push(flag_text(flag, value)),
             }
         }
-        let (file, revisions) = parsed.words.split_last()?;
+        let [file] = parsed.words.as_slice() else {
+            return None;
+        };
         if is_glob(file) || !self.names(file, false) {
             return None;
         }
-        left_out.extend(revisions.iter().map(|revision| shell::quote(revision)));
         let mut run = vec!["trace".to_string(), "blame".into(), shell::quote(file)];
         if let Some(lines) = lines {
             run.extend(["--lines".into(), lines]);
@@ -1046,8 +1066,13 @@ impl Scope {
                 "-S" if contains.is_none() && value.is_some() => contains = value.clone().map(|text| (text, false)),
                 "-G" if contains.is_none() && value.is_some() => contains = value.clone().map(|text| (text, true)),
                 "-L" if function.is_none() && value.is_some() => function = value.clone(),
-                "--follow" => {}
-                _ => left_out.push(flag_text(flag, value)),
+                "--follow" | "--color" | "--no-color" => {}
+                "--oneline" | "--format" | "--pretty" | "-n" | "--max-count" | "--skip" | "--stat" | "--shortstat" | "--numstat" | "--name-only"
+                | "--name-status" | "--graph" | "--decorate" | "--no-decorate" | "--abbrev-commit" | "--no-abbrev-commit" | "--abbrev" | "--date"
+                | "--relative-date" | "-p" | "-u" | "--patch" | "--no-patch" | "-s" | "--reverse" | "--topo-order" | "--date-order" | "--no-merges"
+                | "-M" | "--find-renames" | "--full-history" | "--parents" | "--source" => left_out.push(flag_text(flag, value)),
+                count if number(&count[1..]).is_some() => left_out.push(count.to_string()),
+                _ => return None,
             }
         }
         let (files, others): (Vec<&String>, Vec<&String>) = parsed.words.iter().partition(|word| !is_glob(word) && self.names(word, false));
@@ -1091,6 +1116,9 @@ impl Scope {
 
     fn status(&self, args: &[String]) -> Option<Instead> {
         let parsed = Parsed::of(args, &["--column", "--ignored", "--untracked-files", "-u"]);
+        if parsed.flags.iter().any(|(flag, _)| flag == "--ignored") {
+            return None;
+        }
         let mut left_out: Vec<String> = parsed
             .flags
             .iter()
@@ -1104,25 +1132,26 @@ impl Scope {
     fn diff(&self, args: &[String]) -> Option<Instead> {
         let split = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
         let parsed = Parsed::of(&args[..split], &["-S", "-G", "-O", "--diff-filter"]);
-        if parsed.flags.iter().any(|(flag, _)| matches!(flag.as_str(), "--no-index" | "--quiet")) {
+        if parsed.flags.iter().any(|(flag, _)| matches!(flag.as_str(), "--no-index" | "--quiet" | "-S" | "-G")) {
             return None;
         }
         let root = crate::cache::worktree_root_for(&self.path("."))?;
-        let mut left_out: Vec<String> = parsed.flags.iter().map(|(flag, value)| flag_text(flag, value)).collect();
+        let left_out: Vec<String> = parsed.flags.iter().map(|(flag, value)| flag_text(flag, value)).collect();
         let (mut paths, revisions): (Vec<String>, Vec<String>) = parsed.words.into_iter().partition(|word| self.names(word, true));
         paths.extend(args.get(split + 1..).unwrap_or(&[]).iter().cloned());
         if !paths.iter().all(|path| self.path(path).starts_with(&root)) {
             return None;
         }
-        let mut revisions = revisions.into_iter();
-        let base = revisions.next();
-        left_out.extend(revisions.map(|revision| shell::quote(&revision)));
         let mut run = vec!["trace".to_string(), "diff".into()];
         run.extend(paths.iter().map(|path| path_word(path)));
-        match base {
-            Some(base) if !base.contains("..") => run.extend(["--base".into(), shell::quote(&base)]),
-            Some(base) => left_out.push(shell::quote(&base)),
-            None => {}
+        match revisions.as_slice() {
+            [] => {}
+            [head] if head == "HEAD" => {}
+            [range] => {
+                let base = range.strip_suffix("...HEAD").or_else(|| range.strip_suffix("...")).filter(|base| !base.is_empty())?;
+                run.extend(["--base".into(), shell::quote(base)]);
+            }
+            _ => return None,
         }
         Some(Instead::new(run, left_out))
     }

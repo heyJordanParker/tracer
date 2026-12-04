@@ -42,11 +42,11 @@ tracer has one setting, in Claude Code's `/config` under tracer:
 ```text
 Claude reads files only through tracer                   [ off ]
 Claude's grep, cat, ls, find, and git reads run as tracer
-commands, whatever their flags, so every read comes with
-what tracer knows about the file.
+commands, so every read comes with what tracer knows about
+the file.
 ```
 
-With it on, a Bash command that reads, searches, or lists a file or folder without `trace` runs as the nearest `trace` command, in the same call, whatever its flags, wherever the file is: in the project, in another repository or worktree, or outside every repository. The rest of the command line runs as written, and Claude gets a note naming what ran in its place and what it left out:
+With it on, a Bash command that reads, searches, or lists a file or folder without `trace` runs as the nearest `trace` command, in the same call, wherever the file is: in the project, in another repository or worktree, or outside every repository. The rest of the command line runs as written, and Claude gets a note naming what ran in its place and what it left out. tracer leaves out only a flag whose effect the answer still shows, such as a depth, a count, a format, or an excluded path:
 
 ```text
 ● Bash(grep -n -m 30 "Cart" src/Cart.php | head -5)
@@ -71,6 +71,7 @@ Read, Grep, and Glob stay allowed, because tracer adds its facts to each of them
 
 - one whose output goes to a file, a variable, or the condition of an `if`, and one piped into a program that is not a text filter, such as `curl`, `jq`, or `git apply`
 - `tail -f` on a growing file, `sed -i`, `find -exec`, and a search with a back-reference
+- a filter whose effect the `trace` answer can't show, such as `find -mmin`, `find -iname`, `grep -L`, `git log --author`, `git log --all`, `git blame <ref>`, or `git diff <ref>` without `...`
 - a binary file, a device such as `/dev/null`, and `tree` on a folder git ignores
 - every git command `trace` has no answer for, such as `git branch` or `git diff --no-index`
 

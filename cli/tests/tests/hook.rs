@@ -277,7 +277,8 @@ fn tracer_only_names_the_trace_command_for_each_raw_read() {
         ("git show HEAD~1", "trace history --commit 'HEAD~1'".into()),
         ("git grep total -- '*.rs'", "trace grep -g '*.rs' total .".into()),
         ("git diff -- src/lib.rs", "trace diff src/lib.rs".into()),
-        ("git diff HEAD~1 src", "trace diff src --base 'HEAD~1'".into()),
+        ("git diff HEAD~1...HEAD src", "trace diff src --base 'HEAD~1'".into()),
+        ("git diff HEAD", "trace diff".into()),
         ("git status --short", "trace status".into()),
         ("git grep total HEAD", "trace grep --revision HEAD total .".into()),
         ("rg --files -g '*.rs'", "trace find '*.rs' .".into()),
@@ -299,23 +300,24 @@ fn tracer_only_names_what_the_trace_command_it_ran_leaves_out_and_drops() {
     let f = shop();
     for (command, run, left, filters) in [
         ("grep -m 1 total src/lib.rs", "trace grep total src/lib.rs", Some("-m 1"), None),
-        ("grep -P total src/lib.rs", "trace grep total src/lib.rs", Some("-P"), None),
+        ("grep -P '(total|cents)' src/lib.rs", "trace grep '(total|cents)' src/lib.rs", None, None),
         ("head -c 10 src/lib.rs", "trace read src/lib.rs", Some("-c 10"), None),
         ("awk '{print $1}' src/lib.rs", "trace read src/lib.rs", Some("'{print $1}'"), None),
         ("sed 's/a/b/' src/lib.rs", "trace read src/lib.rs", Some("s/a/b/"), None),
         ("sed -n '2,+3p' src/lib.rs", "trace read src/lib.rs", Some("2,+3p"), None),
-        ("find src -mtime 1", "trace find '*' src", Some("-mtime 1"), None),
+        ("find src -maxdepth 1 -name '*.rs'", "trace find '*.rs' src", Some("-maxdepth 1"), None),
+        ("find . -not -path './target/*' -name '*.rs'", "trace find '*.rs' .", Some("-not -path './target/*'"), None),
+        ("find src -name '*.rs' -path '*/src/*'", "trace find '*.rs' src", Some("-path '*/src/*'"), None),
         ("git blame -L 2,+3 src/lib.rs", "trace blame src/lib.rs", Some("-L 2,+3"), None),
         ("git diff --name-status", "trace diff", Some("--name-status"), None),
         ("git status --porcelain src | wc -l", "trace status", Some("src"), Some("| wc -l")),
         ("find src -name '*.rs' | wc -l", "trace find '*.rs' src", None, Some("| wc -l")),
         ("grep -n total src/lib.rs | head -3", "trace grep total src/lib.rs", None, Some("| head -3")),
         ("grep -rl total src | sort | head -3", "trace grep -l total src", None, Some("| sort | head -3")),
-        ("git -C src log --oneline -S total --all", "trace -C src history --contains total", Some("--oneline, --all"), None),
+        ("git -C src log --oneline -S total", "trace -C src history --contains total", Some("--oneline"), None),
         ("git log -1 --format=%H", "trace history", Some("-1, --format %H"), None),
         ("tail -n 5 src/lib.rs src/shop.rs", "trace read src/lib.rs src/shop.rs", Some("-n 5"), None),
         ("sed -n 5p src/lib.rs src/shop.rs", "trace read src/lib.rs src/shop.rs", Some("5p"), None),
-        ("find src -iname '*.RS'", "trace find '*.RS' src", Some("-iname, which ignores case"), None),
     ] {
         assert_eq!(instead(&f, command).as_deref(), Some(run), "{command}");
         assert_eq!(left_out(&f, command).as_deref(), left, "{command}");
@@ -324,7 +326,7 @@ fn tracer_only_names_what_the_trace_command_it_ran_leaves_out_and_drops() {
     let (_, note) = rewritten(&f, "grep -m 1 total src/lib.rs").unwrap();
     assert!(note.ends_with("`trace grep --help` lists what that command takes."), "{note}");
     f.write("my dir/notes.txt", "notes\n");
-    let (line, note) = rewritten(&f, "git -C 'my dir' log --all").unwrap();
+    let (line, note) = rewritten(&f, "git -C 'my dir' log --oneline").unwrap();
     assert_eq!(line, "trace -C 'my dir' history");
     assert!(note.ends_with("`trace history --help` lists what that command takes."), "{note}");
 }
@@ -435,6 +437,20 @@ fn tracer_only_lets_a_command_claude_does_not_read_or_tracer_cannot_answer_run()
         "git show :src/lib.rs",
         "git show HEAD:src",
         "git diff --no-index a b",
+        "find src -mtime 1",
+        "find src -iname '*.RS'",
+        "find src -type l",
+        "find src -newer src/lib.rs",
+        r"find . -type f \( -name '*.rs' -o -name '*.toml' \) -mmin -20 -not -path './target/*' | sed -E 's#/[^/]*$#/#' | sort | uniq -c | head -10",
+        "grep -L total src",
+        "grep -P '(?<=to)tal' src/lib.rs",
+        "rg --files --hidden",
+        "git log --author someone",
+        "git log --since 2.days -- src/lib.rs",
+        "git log --all -S total",
+        "git blame HEAD src/lib.rs",
+        "git diff HEAD~1 src",
+        "git status --ignored",
     ] {
         assert_eq!(instead(&f, command), None, "{command}");
     }
