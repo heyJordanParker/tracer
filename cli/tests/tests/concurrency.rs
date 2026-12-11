@@ -111,6 +111,28 @@ fn concurrent_commands_never_send_the_same_doc_lines_twice() {
     assert_eq!(unique, (1..=unique.len()).collect::<Vec<_>>(), "the doc arrives in order, with no gap");
 }
 
+#[test]
+fn a_call_answers_whole_while_another_call_holds_its_agents_record() {
+    let f = Fixture::new();
+    f.write("cart.py", "def total(items):\n    return sum(items)\n");
+    f.commit("cart");
+    let env = [("CLAUDE_CODE_SESSION_ID", "held-record")];
+    fs::create_dir_all(f.session_dir("held-record")).unwrap();
+    let holder = fs::File::options().create(true).truncate(false).write(true).open(f.session_dir("held-record").join("root.lock")).unwrap();
+    holder.lock().unwrap();
+
+    let held = f.trace_env(&["read", "cart.py"], &env);
+    held.ok();
+
+    assert!(held.stdout.contains("L1: def total(items):"), "{}", held.stdout);
+    assert!(held.stdout.contains("complexity_rank"), "the facts print whole: {}", held.stdout);
+    assert!(held.elapsed < Duration::from_secs(5), "answered in {:?}", held.elapsed);
+    assert!(f.record("held-record", "root").is_none(), "a call that waited out the lock records nothing");
+    drop(holder);
+    f.trace_env(&["read", "cart.py"], &env).ok();
+    assert!(f.record("held-record", "root").is_some(), "the next call records again");
+}
+
 /// Two processes that each learn a file at the same moment both land in the
 /// mtime index: the update merges onto what is on disk under the mtime
 /// index's lock, so neither write erases the other's.

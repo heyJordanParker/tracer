@@ -44,10 +44,10 @@ static DEADLINE: OnceLock<Instant> = OnceLock::new();
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
-/// How long a call's extra context waits on an index that isn't ready. A
-/// warm index answers in milliseconds, and a cold one keeps the files it
-/// extracted, so later calls finish it.
-const CONTEXT_BUDGET: Duration = Duration::from_secs(1);
+/// How long a call's extra context waits on an index that isn't ready, or on
+/// the agent's lock. A warm index answers in milliseconds, and a cold one
+/// keeps the files it extracted, so later calls finish it.
+pub(crate) const CONTEXT_BUDGET: Duration = Duration::from_secs(1);
 
 /// What a hook keeps of its deadline to render and print what it has.
 const RENDER_RESERVE: Duration = Duration::from_millis(1500);

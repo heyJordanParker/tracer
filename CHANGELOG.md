@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.3
+
+- One agent's `trace` piped into its own `trace` answers, where the two hung for good. `trace grep … --no-trim | trace grep …` held the agent's session lock while it wrote more than a pipe holds, and the reader waited for that lock before it read, so every later `trace` call of that agent queued behind them. One worker had 14 calls stuck, the oldest for 3 hours 43 minutes. A call now waits at most one second for another call's hold on the agent's record, the limit extra context already waits on an index. Past it, the call answers in full, repeating what the agent was already shown, and records nothing.
+
 ## 0.12.2
 
 - `trace history --limit N` shows the newest N commits of a branch, a range, a file, or a function. With "Claude reads files only through tracer" on, `git log -1` runs as `trace history --limit 1` and answers with one commit, where it printed 29 commits and their files, about 20,000 characters. `-n N`, `--max-count N`, and `--skip` carry over the same way.
