@@ -7,7 +7,6 @@
 use crate::{cache, nested_memory, session};
 use anyhow::Result;
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The most a command's own docs take after its answer.
@@ -17,7 +16,7 @@ pub const REACHED_ROOM: usize = 10_000;
 /// first, as a command prints them after its answer: only under a session,
 /// fit to `room` and at most `REACHED_ROOM`, the rest named under the
 /// `trace docs` command that sends them. What prints is queued in
-/// `delivery`, which the caller commits once the text is flushed.
+/// `delivery`, which the caller delivers with the text.
 pub fn reached(paths: &[PathBuf], room: Option<usize>, source: &str, delivery: &mut session::Delivery) -> String {
     if !session::active() {
         return String::new();
@@ -26,14 +25,12 @@ pub fn reached(paths: &[PathBuf], room: Option<usize>, source: &str, delivery: &
 }
 
 /// Print a command's `answer` with the docs `anchors` reach after it, in the
-/// room the budget leaves, then commit `delivery` once the text is flushed,
-/// so a call that dies before its answer arrives records nothing.
+/// room the budget leaves, through `delivery`, so a call that dies before
+/// its answer is whole records nothing.
 pub fn print_with_docs(answer: &str, anchors: &[PathBuf], source: &str, mut delivery: session::Delivery) -> Result<()> {
     let room = crate::output::budget().map(|budget| budget.saturating_sub(crate::output::width(answer)));
-    print!("{answer}{}", reached(anchors, room, source, &mut delivery));
-    std::io::stdout().flush()?;
-    delivery.commit();
-    Ok(())
+    let docs = reached(anchors, room, source, &mut delivery);
+    Ok(delivery.deliver(&format!("{answer}{docs}"))?)
 }
 
 fn reached_text(paths: &[PathBuf], room: Option<usize>, source: &str, delivery: &mut session::Delivery) -> String {

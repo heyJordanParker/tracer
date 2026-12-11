@@ -32,7 +32,6 @@ use crate::{cache, docs_graph, nested_memory, session};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Path-mode, the default `trace docs <paths>`. Each path's chain is walked
@@ -52,7 +51,8 @@ pub fn run(
 ) -> Result<()> {
     // One delivery at a time per agent, from reading what it holds to
     // recording what was sent, so calls side by side send the next lines.
-    let _delivering = session::hold();
+    let mut delivery = session::Delivery::default();
+    delivery.hold();
 
     let pre_loaded: BTreeSet<String> = session::loaded_paths();
     let skip: BTreeSet<String> = skip
@@ -85,16 +85,12 @@ pub fn run(
 
     // Text sends each doc from its first unread line, nearest first, and
     // records exactly the lines that printed. JSON sends every new doc whole
-    // and records them all. Each records only once its output is flushed.
+    // and records them all. Each records only while its output has a reader.
     if !as_json {
         let again = shell_command(&format!("{} docs", crate::output::trace_command()), targets_raw);
         let fitted = fit(unread(new_docs), crate::output::budget(), &again);
-        print!("{}", fitted.text);
-        std::io::stdout().flush()?;
-        let mut delivery = session::Delivery::default();
         fitted.record(&mut delivery, source);
-        delivery.commit();
-        return Ok(());
+        return Ok(delivery.deliver(&fitted.text)?);
     }
 
     let prior_sources: BTreeMap<String, String> = source_map(&session::loaded_entries());
@@ -114,6 +110,10 @@ pub fn run(
         })
         .collect();
 
+    if record {
+        delivery.sent(&new_docs, source);
+    }
+    delivery.commit();
     sink.emit(&crate::output::document(
         json!({
             "path": displays.first(),
@@ -134,9 +134,6 @@ pub fn run(
             .collect::<Vec<_>>()),
         json!({"docs": new_docs.len(), "skipped": already_loaded.len()}),
     ))?;
-    if record {
-        session::record_emission(&new_docs, source);
-    }
     Ok(())
 }
 

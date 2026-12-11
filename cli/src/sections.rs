@@ -18,7 +18,7 @@ pub struct Section {
 
 /// Each section under its heading, every file with its rows. A file's facts
 /// print once per agent context; `facts` is keyed by path from `repo_root`.
-pub fn render_sections(sections: &[Section], facts: &HashMap<String, Facts>, repo_root: &Path, one: &str, many: &str) {
+pub fn render_sections(sections: &[Section], facts: &HashMap<String, Facts>, repo_root: &Path, one: &str, many: &str) -> std::io::Result<()> {
     let mut delivery = crate::session::Delivery::default();
     let mut offered: Vec<Vec<Option<String>>> = Vec::with_capacity(sections.len());
     let entries: Vec<Vec<crate::output::Entry>> = sections
@@ -59,8 +59,9 @@ pub fn render_sections(sections: &[Section], facts: &HashMap<String, Facts>, rep
         .map(|budget| budget.saturating_sub(closing) / sections.len().max(1));
     let mut trimmed = 0;
     let mut files = 0;
+    let mut text = String::new();
     for ((section, entries), keys) in sections.iter().zip(&entries).zip(&offered) {
-        println!("{}", section.heading);
+        text.push_str(&format!("{}\n", section.heading));
         let paths: Vec<&str> = section.files.iter().map(|(file, _, _)| file.as_str()).collect();
         let fixed = match (crate::output::budget(), share) {
             (Some(budget), Some(share)) => budget - share + section.heading.len() + 1,
@@ -68,18 +69,16 @@ pub fn render_sections(sections: &[Section], facts: &HashMap<String, Facts>, rep
         };
         let crate::output::Fitted { texts, trimmed: cut, levels } = crate::output::fit_listing(entries, &paths, fixed);
         crate::summary::withdraw_cut(&mut delivery, keys, &levels, 1);
-        for text in texts {
-            println!("{text}");
+        for line in texts {
+            text.push_str(&format!("{line}\n"));
         }
         trimmed += cut;
         files += entries.len();
     }
     if trimmed > 0 {
-        println!("{}", crate::output::trimmed_line(trimmed, files, "files"));
+        text.push_str(&format!("{}\n", crate::output::trimmed_line(trimmed, files, "files")));
     }
-    if std::io::Write::flush(&mut std::io::stdout()).is_ok() {
-        delivery.commit();
-    }
+    delivery.deliver(&text)
 }
 
 pub fn facts_of(loaded: &HashMap<String, file_facts::FileFacts>, repo_root: &Path) -> HashMap<String, Facts> {

@@ -44,10 +44,10 @@ static DEADLINE: OnceLock<Instant> = OnceLock::new();
 
 static STARTED: OnceLock<Instant> = OnceLock::new();
 
-/// How long a call's extra context waits on an index that isn't ready, or on
-/// the agent's lock. A warm index answers in milliseconds, and a cold one
-/// keeps the files it extracted, so later calls finish it.
-pub(crate) const CONTEXT_BUDGET: Duration = Duration::from_secs(1);
+/// How long a call's extra context waits on an index that isn't ready. A
+/// warm index answers in milliseconds, and a cold one keeps the files it
+/// extracted, so later calls finish it.
+const CONTEXT_BUDGET: Duration = Duration::from_secs(1);
 
 /// What a hook keeps of its deadline to render and print what it has.
 const RENDER_RESERVE: Duration = Duration::from_millis(1500);
@@ -360,7 +360,7 @@ fn stdout_is_pipe() -> bool {
 /// Whether the reader of the pipe `fd` writes to closed its end, so nothing
 /// written to it is read. macOS reports `POLLHUP` only when `POLLOUT` is
 /// requested, and Linux reports `POLLERR`.
-fn hung_up(fd: libc::c_int) -> bool {
+pub(crate) fn hung_up(fd: libc::c_int) -> bool {
     let mut pipe = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
     let ready = unsafe { libc::poll(&mut pipe, 1, 0) };
     ready > 0 && pipe.revents & (libc::POLLHUP | libc::POLLERR) != 0

@@ -294,7 +294,7 @@ fn symbol_mode(direction: Direction, symbol: &str, max_depth: i64, as_json: bool
             Direction::Dependents => ("dependent", "dependents"),
             Direction::Dependencies => ("dependency", "dependencies"),
         };
-        sections::render_sections(&sections, &file_facts_by_path, &repo_root, one, many);
+        sections::render_sections(&sections, &file_facts_by_path, &repo_root, one, many)?;
     }
     let total: i64 = symbols
         .iter()

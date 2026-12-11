@@ -9,7 +9,6 @@ use crate::summary::Facts;
 use crate::{cache, file_facts, git_activity, relations, summary, repo_files, surface};
 use anyhow::{bail, Result};
 use serde_json::{Map, Value};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 // --- File-enrichment helper --------------------------------------------
@@ -74,8 +73,8 @@ fn file_mode(
 /// A file's context: its facts as YAML front matter — with the docs governing
 /// it that the session has not loaded, and its directory — then its rows.
 /// `once` prints the front matter once per Agent context, the way text output
-/// does. The returned delivery holds what to record, the caller commits it
-/// once the text is flushed; the returned facts stay whole.
+/// does. The returned delivery holds what to record, the caller delivers it
+/// with the text; the returned facts stay whole.
 fn file_mode_inner(
     p: &Path,
     lines: Option<(usize, usize)>,
@@ -172,7 +171,7 @@ const DIRECTORY_ENTRY_LIMIT: usize = 40;
 /// entries when it is new to the Agent or its entries changed; a directory
 /// asked for by name always prints whole. `None` when the directory cannot
 /// be read or is empty, or when the Agent was shown it as it is. The caller
-/// commits `delivery` once the block is flushed.
+/// delivers `delivery` with the block.
 pub(crate) fn directory_facts(directory: &Path, delivery: &mut Delivery, once: bool) -> Option<Map<String, Value>> {
     let mut directories = Vec::new();
     let mut files = Vec::new();
@@ -356,28 +355,20 @@ pub fn run(
                         }
                     }
                 };
-                if !json {
-                    if paths.len() == 1 {
-                        crate::timing::phase("output", || print!("{content}"));
-                    } else {
-                        crate::timing::phase("output", || {
-                            println!("== {} ==", requested.display())
-                        });
-                        if let Some(message) = &error {
-                            println!("[unavailable: {message}]");
-                        } else {
-                            print!("{content}");
-                            if !content.ends_with('\n') {
-                                println!();
-                            }
-                        }
-                    }
+                if json {
+                    // JSON makes no offers, so its delivery holds only the read.
+                    shown.commit();
+                } else {
+                    let mut text = match (paths.len(), &error) {
+                        (1, _) => content.clone(),
+                        (_, Some(message)) => format!("== {} ==\n[unavailable: {message}]\n", requested.display()),
+                        (_, None) if content.ends_with('\n') => format!("== {} ==\n{content}", requested.display()),
+                        (_, None) => format!("== {} ==\n{content}\n", requested.display()),
+                    };
                     let room = crate::output::budget().map(|budget| (budget / paths.len()).saturating_sub(content.len()));
-                    print!("{}", crate::docs::reached(std::slice::from_ref(&p), room, "trace_context", &mut shown));
-                    std::io::stdout().flush()?;
+                    text.push_str(&crate::docs::reached(std::slice::from_ref(&p), room, "trace_context", &mut shown));
+                    crate::timing::phase("output", || shown.deliver(&text))?;
                 }
-                // JSON makes no offers, so its delivery holds only the read.
-                shown.commit();
                 rows.push(serde_json::json!({
                     "file": requested.to_string_lossy(),
                     "content": content,

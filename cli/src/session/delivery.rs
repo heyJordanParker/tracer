@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::path::Path;
 
 use super::record::{Edited, Hunk, Record, Seen};
@@ -184,14 +185,21 @@ impl Delivery {
     }
 
     /// Record every offered value as shown, with the lines and docs the call
-    /// printed, in one write. Call it only after the text that shows them is
-    /// flushed, so a call that dies first records nothing; past the call's
-    /// deadline its host threw the text away, so nothing is recorded either.
+    /// prints, in one write. `deliver` records before it prints, so the lock
+    /// never waits on stdout's reader; past the call's deadline, or once that
+    /// reader is gone, nothing reads the text, so nothing is recorded.
+    pub fn deliver(self, text: &str) -> std::io::Result<()> {
+        self.commit();
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(text.as_bytes())?;
+        stdout.flush()
+    }
+
     pub fn commit(self) {
         if self.values.is_empty() && self.seen.is_empty() && self.sent.is_empty() && self.edited.is_empty() {
             return;
         }
-        if !crate::process::before_deadline() {
+        if !crate::process::before_deadline() || crate::process::hung_up(libc::STDOUT_FILENO) {
             return;
         }
         let read_under_lock = self.held.is_some();

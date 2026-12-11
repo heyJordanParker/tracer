@@ -74,7 +74,7 @@ pub fn run(symbol: &str, as_json: bool) -> Result<Value> {
             heading: format!("Definitions of '{symbol}' ({}):", matches.len()),
             files,
         };
-        sections::render_sections(&[section], &file_facts_by_path, &repo_root, "definition", "definitions");
+        sections::render_sections(&[section], &file_facts_by_path, &repo_root, "definition", "definitions")?;
     }
     Ok(out)
 }

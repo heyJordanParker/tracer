@@ -309,10 +309,8 @@ pub fn run_streamed(
     }
     command(&sink)?;
     let mut delivery = crate::session::Delivery::default();
-    print!("{}", left_out(&mut delivery));
-    std::io::stdout().flush()?;
-    delivery.commit();
-    Ok(())
+    let notices = left_out(&mut delivery);
+    Ok(delivery.deliver(&notices)?)
 }
 
 /// The inline trim marker of a cut file or doc. It sits in the content

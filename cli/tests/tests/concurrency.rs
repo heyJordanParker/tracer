@@ -112,25 +112,31 @@ fn concurrent_commands_never_send_the_same_doc_lines_twice() {
 }
 
 #[test]
-fn a_call_answers_whole_while_another_call_holds_its_agents_record() {
+fn a_call_frees_its_agents_lock_before_anyone_reads_its_output() {
+    use std::io::Read;
     let f = Fixture::new();
-    f.write("cart.py", "def total(items):\n    return sum(items)\n");
-    f.commit("cart");
-    let env = [("CLAUDE_CODE_SESSION_ID", "held-record")];
-    fs::create_dir_all(f.session_dir("held-record")).unwrap();
-    let holder = fs::File::options().create(true).truncate(false).write(true).open(f.session_dir("held-record").join("root.lock")).unwrap();
-    holder.lock().unwrap();
+    let lines: String = (0..6000).map(|i| format!("value_{i} = {i}  # a line long enough to fill the pipe\n")).collect();
+    f.write("values.py", &lines);
+    f.commit("values");
+    let mut reading = f
+        .command(&f.root, ["read", "values.py", "--no-trim"], &[("CLAUDE_CODE_SESSION_ID", "pipe-reader")])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut output = reading.stdout.take().unwrap();
+    let mut first = [0u8; 1];
+    output.read_exact(&mut first).unwrap();
 
-    let held = f.trace_env(&["read", "cart.py"], &env);
-    held.ok();
+    let lock = fs::File::options().write(true).open(f.session_dir("pipe-reader").join("root.lock")).unwrap();
+    assert!(lock.try_lock().is_ok(), "the agent's lock is free while the call waits for its reader");
+    drop(lock);
 
-    assert!(held.stdout.contains("L1: def total(items):"), "{}", held.stdout);
-    assert!(held.stdout.contains("complexity_rank"), "the facts print whole: {}", held.stdout);
-    assert!(held.elapsed < Duration::from_secs(5), "answered in {:?}", held.elapsed);
-    assert!(f.record("held-record", "root").is_none(), "a call that waited out the lock records nothing");
-    drop(holder);
-    f.trace_env(&["read", "cart.py"], &env).ok();
-    assert!(f.record("held-record", "root").is_some(), "the next call records again");
+    let mut rest = String::new();
+    output.read_to_string(&mut rest).unwrap();
+    assert!(reading.wait().unwrap().success());
+    assert!(rest.contains("value_5999 = 5999"), "the whole file arrives");
+    assert!(f.record("pipe-reader", "root").is_some(), "the call recorded what it showed");
 }
 
 /// Two processes that each learn a file at the same moment both land in the

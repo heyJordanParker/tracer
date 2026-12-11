@@ -76,7 +76,15 @@ fn lock(repo_root: &Path, family: &str, limit: Option<std::time::Instant>) -> Re
     };
     let taken = crate::timing::phase(&format!("lock {family}"), || match limit {
         None => rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).is_ok(),
-        Some(limit) => flock_until(&file, limit),
+        Some(limit) => loop {
+            if rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok() {
+                break true;
+            }
+            if std::time::Instant::now() >= limit {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        },
     });
     if !taken {
         return match limit {
@@ -86,18 +94,6 @@ fn lock(repo_root: &Path, family: &str, limit: Option<std::time::Instant>) -> Re
     }
     held().push((family.to_string(), 1, file));
     Ok(Some(Held { family: family.to_string() }))
-}
-
-pub(crate) fn flock_until(file: &fs::File, limit: std::time::Instant) -> bool {
-    loop {
-        if rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_ok() {
-            return true;
-        }
-        if std::time::Instant::now() >= limit {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 impl Drop for Held {

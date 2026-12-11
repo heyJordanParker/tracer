@@ -117,7 +117,6 @@ pub fn run(as_json: bool, state_filter: Option<&str>) -> Result<Value> {
         entries.len(),
         diff::render_directory_context(&directories)
     );
-    print!("{head}");
     // One line per file under its state's heading, blast radius first within
     // each state; the budget cuts the files the fewest others import back to
     // their path first.
@@ -155,13 +154,13 @@ pub fn run(as_json: bool, state_filter: Option<&str>) -> Result<Value> {
     let fixed = head.len() + crate::output::closing_room(rows.len(), "files");
     let crate::output::Fitted { texts, trimmed, levels } = crate::output::fit_listing(&rows, &paths, fixed);
     crate::summary::withdraw_cut(&mut delivery, &offered, &levels, 1);
-    for text in texts {
-        println!("{text}");
+    let mut text = head;
+    for line in texts {
+        text.push_str(&format!("{line}\n"));
     }
     if trimmed > 0 {
-        println!("{}", crate::output::trimmed_line(trimmed, rows.len(), "files"));
+        text.push_str(&format!("{}\n", crate::output::trimmed_line(trimmed, rows.len(), "files")));
     }
-    std::io::Write::flush(&mut std::io::stdout())?;
-    delivery.commit();
+    delivery.deliver(&text)?;
     Ok(value)
 }

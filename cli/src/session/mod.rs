@@ -32,7 +32,6 @@ pub use record::{
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -172,14 +171,10 @@ fn sweep(current: &Path) {
 /// The agent's lock, `<agent>.lock` beside its folder, held until the
 /// returned guard drops. Re-entrant within the process: a record change made
 /// while a `Delivery` holds the lock takes it again rather than waiting on
-/// itself. `None` without a session, or when the lock can't be taken within
-/// `CONTEXT_BUDGET`, and from then on in this process.
+/// itself. `None` without a session, or when the lock can't be taken.
 pub(crate) fn hold() -> Option<Held> {
     let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if held.0 == 0 {
-        if WAITED_OUT.load(Ordering::Relaxed) {
-            return None;
-        }
         let dir = writable_session_dir()?;
         let file = fs::OpenOptions::new()
             .write(true)
@@ -187,11 +182,10 @@ pub(crate) fn hold() -> Option<Held> {
             .truncate(false)
             .open(dir.join(format!("{}.lock", agent_id())))
             .ok()?;
-        let limit = std::time::Instant::now() + crate::process::CONTEXT_BUDGET;
-        if !crate::timing::phase("lock session", || crate::cache::flock_until(&file, limit)) {
-            WAITED_OUT.store(true, Ordering::Relaxed);
-            return None;
-        }
+        crate::timing::phase("lock session", || {
+            rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)
+        })
+        .ok()?;
         held.1 = Some(file);
         held.2 = crate::timing::start();
         // Another process may have saved the record while this one waited.
@@ -204,8 +198,6 @@ pub(crate) fn hold() -> Option<Held> {
 /// How many guards hold the agent's lock, its descriptor, and when it was
 /// taken, for `TRACE_TIMING`'s `held session`.
 static HELD: Mutex<(usize, Option<fs::File>, Option<std::time::Instant>)> = Mutex::new((0, None, None));
-
-static WAITED_OUT: AtomicBool = AtomicBool::new(false);
 
 /// The agent's lock, held until dropped.
 pub(crate) struct Held(());

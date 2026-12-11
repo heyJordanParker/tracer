@@ -467,19 +467,17 @@ fn render_range(p: &Value, files: &[(String, usize, Option<Facts>)], repo_root: 
         .collect();
     let fixed = head.len() + files_text.len() + crate::output::closing_room(entries.len(), "commits");
     let (chosen, trimmed) = crate::output::fit(&entries, fixed);
-    print!("{head}");
-    for (_, text) in chosen {
-        println!("{text}");
+    let mut text = head;
+    for (_, line) in chosen {
+        text.push_str(&format!("{line}\n"));
     }
     if trimmed > 0 {
-        println!("{}", crate::output::trimmed_line(trimmed, entries.len(), "commits"));
+        text.push_str(&format!("{}\n", crate::output::trimmed_line(trimmed, entries.len(), "commits")));
     }
     if !files.is_empty() {
-        print!("{files_text}");
+        text.push_str(&files_text);
     }
-    std::io::Write::flush(&mut std::io::stdout())?;
-    delivery.commit();
-    Ok(())
+    Ok(delivery.deliver(&text)?)
 }
 
 fn range(spec: &str, repo_root: &Path, limit: Option<usize>, as_json: bool) -> Result<Value> {

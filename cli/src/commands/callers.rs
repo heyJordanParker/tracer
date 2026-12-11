@@ -261,7 +261,7 @@ pub fn run(symbol: &str, limit: usize, as_json: bool) -> Result<Value> {
 
     if !as_json {
         let sections: Vec<sections::Section> = symbols.iter().map(section).collect();
-        sections::render_sections(&sections, &file_facts_by_path, &repo_root, "call site", "call sites");
+        sections::render_sections(&sections, &file_facts_by_path, &repo_root, "call site", "call sites")?;
         if truncated {
             println!("\n... {} more (see all: --limit {total})", total - edges.len());
         }

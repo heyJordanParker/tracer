@@ -66,8 +66,7 @@ struct RenderedRead {
     head: String,
     /// The rows as the text output shows them, fitted to the budget.
     surface_text: String,
-    /// What the text output shows once per Agent context, saved once it is
-    /// flushed.
+    /// What the text output shows once per Agent context, saved as it prints.
     shown: session::Delivery,
 }
 
@@ -659,6 +658,7 @@ fn render_one(
     docs_on: bool,
     session_dedupe: &mut std::collections::BTreeSet<String>,
     once: bool,
+    mut shown: session::Delivery,
 ) -> Result<RenderedRead> {
     let file_path_raw = Path::new(file_arg);
     let file_path = file_path_raw
@@ -798,7 +798,6 @@ fn render_one(
     };
     let unread = docs::unread(memories.clone());
 
-    let mut shown = session::Delivery::default();
     let front_matter: Option<serde_json::Map<String, Value>> = if revision.is_some() {
         ref_meta.as_ref().map(|m| {
             let mut map = serde_json::Map::new();
@@ -1071,24 +1070,23 @@ pub fn run(
         ));
     }
 
-    let _delivering = docs_on.then(session::hold);
-    let mut session_dedupe = if docs_on {
-        session::loaded_paths()
-    } else {
-        std::collections::BTreeSet::new()
-    };
+    let mut session_dedupe = std::collections::BTreeSet::new();
     let between_ref = between.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
 
     // Several files share one budget evenly. Text prints each file as it
-    // renders and records it once flushed, so the next file compares against
+    // renders and records it as it prints, so the next file compares against
     // what this one showed.
     let share = crate::output::budget().map(|budget| budget / files.len().max(1));
-    let mut output = (!as_json).then(|| std::io::BufWriter::with_capacity(64 * 1024, std::io::stdout().lock()));
     let mut results: Vec<RenderedRead> = Vec::new();
     let mut failed = false;
     for f in &files {
+        let mut shown = session::Delivery::default();
+        if docs_on {
+            shown.hold();
+            session_dedupe.extend(session::loaded_paths());
+        }
         let rendering = crate::output::within(share, || {
-            render_one(f, method.as_deref(), line_range, between_ref, revision, as_diff, docs_on, &mut session_dedupe, !as_json)
+            render_one(f, method.as_deref(), line_range, between_ref, revision, as_diff, docs_on, &mut session_dedupe, !as_json, shown)
         });
         let mut rendered = match rendering {
             Ok(rendered) => rendered,
@@ -1098,21 +1096,21 @@ pub fn run(
                 continue;
             }
         };
-        if let Some(output) = output.as_mut() {
+        let mut delivery = std::mem::take(&mut rendered.shown);
+        if !as_json {
+            let mut text = Vec::new();
             if !results.is_empty() {
-                writeln!(output)?;
-                writeln!(output, "---")?;
+                writeln!(text)?;
+                writeln!(text, "---")?;
             }
-            emit_human(&rendered.payload, &rendered.head, &rendered.docs.text, &rendered.surface_text, output)?;
-            output.flush()?;
-            let mut delivery = std::mem::take(&mut rendered.shown);
+            emit_human(&rendered.payload, &rendered.head, &rendered.docs.text, &rendered.surface_text, &mut text)?;
             if record {
                 rendered.docs.record(&mut delivery, "trace_read");
                 if revision.is_none() {
                     record_delivered_read(&mut delivery, &rendered);
                 }
             }
-            delivery.commit();
+            delivery.deliver(&String::from_utf8_lossy(&text))?;
         }
         results.push(rendered);
     }

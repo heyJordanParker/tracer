@@ -8,7 +8,7 @@
 //! - `refusal.rs` is `--tracer-only`'s refusal of raw code reads.
 //!
 //! The answer fits `BUDGET`, the size Claude Code shows whole, and is
-//! recorded as shown only once it is flushed before `--deadline-ms`. A
+//! recorded as shown only when it is printed before `--deadline-ms`. A
 //! repository whose relations the answer left out gets a background build.
 
 mod events;
@@ -17,7 +17,7 @@ mod refusal;
 
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -88,12 +88,8 @@ pub fn run(event: &str, harness: Harness, deadline_ms: u64, tracer_only: bool) -
     if !failures.is_empty() {
         answer.context = format!("{}\n{}\n", answer.context.trim_end_matches('\n'), failures.join("\n"));
     }
-    if let Some(printed) = answered(event, &answer) {
-        let mut stdout = std::io::stdout();
-        writeln!(stdout, "{printed}")?;
-        stdout.flush()?;
-    }
-    delivery.commit();
+    let printed = answered(event, &answer).map(|printed| format!("{printed}\n")).unwrap_or_default();
+    delivery.deliver(&printed)?;
     build_left_out();
     Ok(())
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.4
+
+- A call frees the agent's session lock before it writes its answer, so whoever reads the answer never holds up another call of that agent. 0.12.3 bounded the symptom: a call waited at most one second for the lock, then answered without recording, so `trace … | trace …` took a second longer and repeated context. Now a call records what it shows, then prints it, and the one-second wait is gone. A call whose stdout has no reader still records nothing.
+
 ## 0.12.3
 
 - One agent's `trace` piped into its own `trace` answers, where the two hung for good. `trace grep … --no-trim | trace grep …` held the agent's session lock while it wrote more than a pipe holds, and the reader waited for that lock before it read, so every later `trace` call of that agent queued behind them. One worker had 14 calls stuck, the oldest for 3 hours 43 minutes. A call now waits at most one second for another call's hold on the agent's record, the limit extra context already waits on an index. Past it, the call answers in full, repeating what the agent was already shown, and records nothing.

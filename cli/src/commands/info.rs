@@ -7,7 +7,6 @@ use crate::summary::Facts;
 use crate::{cache, file_facts, relations, repo_context, summary, surface};
 use anyhow::Result;
 use serde_json::{json, Value};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// A file's info and the facts its front matter shows.
@@ -228,9 +227,8 @@ fn one(path: &Path, as_json: bool, brief: bool, budget: Option<usize>) -> Result
             answer.push_str(&format!("\n{footer}\n"));
         }
         let room = budget.map(|budget| budget.saturating_sub(crate::output::width(&answer)));
-        print!("{answer}{}", crate::docs::reached(std::slice::from_ref(&p), room, "trace_info", &mut shown));
-        std::io::stdout().flush()?;
-        shown.commit();
+        answer.push_str(&crate::docs::reached(std::slice::from_ref(&p), room, "trace_info", &mut shown));
+        shown.deliver(&answer)?;
     }
     Ok(enveloped(info, p.is_file()))
 }
@@ -273,7 +271,7 @@ fn enveloped(info: Value, is_file: bool) -> Value {
 }
 
 /// A file's info as text, its front matter offered through `record`, which
-/// the caller saves once the text is flushed.
+/// the caller delivers with the text.
 fn file_human(
     info: &Value,
     shown_facts: Option<&Facts>,
