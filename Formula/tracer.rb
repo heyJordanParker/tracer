@@ -4,6 +4,8 @@ class Tracer < Formula
   version "0.12.4"
   license "MIT"
 
+  deprecate! date: "2026-12-12", because: "no longer saves tokens on current models"
+
   depends_on "ast-grep"
   depends_on "ripgrep"
   depends_on "scc"

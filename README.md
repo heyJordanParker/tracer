@@ -1,5 +1,8 @@
 # tracer
 
+> [!WARNING]
+> **tracer is deprecated and no longer maintained.** Its approach to saving tokens, answering every question in one call with the facts an agent needs and steering agents away from raw shell reads, no longer pays off on current models. In a controlled comparison on Claude Opus 5.5 (three runs per arm, each proposal scored by its own independent judge), agents restricted to tracer wrote proposals of the same quality as agents using plain shell tools, and spent 2.4 times the tokens: a median of 8.19 M against 3.44 M. Current models narrow their own output with `grep`, `head`, `wc`, and `awk`, so tracer's fuller answers cost more context than they save. The last release, 0.12.4, stays available, and the repository is archived.
+
 **Code intelligence for coding agents.** `trace` answers the questions an agent asks about a repository — where is this defined, who calls it, what changed, what does this directory do — in one call. Every answer carries the facts an agent needs to judge what it found: size, complexity, importers, git history, deploy branches, and the project docs it has not read yet.
 
 tracer ships two ways:

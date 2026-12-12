@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.12.5
+## Deprecated
+
+- tracer is deprecated, and the repository is archived. On Claude Opus 5.5, agents restricted to tracer wrote proposals of the same quality as agents using plain shell tools and spent 2.4 times the tokens, a median of 8.19 M against 3.44 M over three runs per arm. Current models narrow their own shell output, so tracer's fuller answers cost more context than they save. 0.12.4 is the last release.
+
+## 0.12.5, never released
 
 - A `trace` that ends before it answers says why on stderr. It used to exit 1 and print nothing in four cases, so cmod's Log showed `trace hook PostToolUse exited 1:` with no cause: the hook's `--deadline-ms` passing, the process that started it ending, the Claude Code process `CLAUDE_PID` names ending, and the reader of its output closing it. Each now prints one line, as `trace: stopped at its --deadline-ms of 8000 ms, when its caller throws the answer away`, and a stopping signal names itself, as `trace: stopped by SIGTERM`.
 - The mod names every failure of `trace hook`: an exit with nothing on stderr says so, and an answer that is not JSON is quoted, where it threw a bare JSON parse error.
