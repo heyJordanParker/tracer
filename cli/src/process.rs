@@ -85,9 +85,10 @@ pub fn deadline(limit: Duration) {
     if DEADLINE.set(at).is_err() {
         return;
     }
+    let why = format!("trace: stopped at its --deadline-ms of {} ms, when its caller throws the answer away\n", limit.as_millis());
     let _ = std::thread::Builder::new().name("deadline".into()).spawn(move || {
         std::thread::sleep(at.saturating_duration_since(Instant::now()));
-        abandon(ABANDONED);
+        abandon(ABANDONED, why.as_bytes());
     });
 }
 
@@ -100,8 +101,8 @@ pub fn before_deadline() -> bool {
 const SLOTS: usize = 64;
 static CHILDREN: [AtomicI32; SLOTS] = [const { AtomicI32::new(0) }; SLOTS];
 
-/// The exit status of a trace whose caller is gone: nobody reads it, so it
-/// only has to differ from success.
+/// The exit status of a trace that ends before it answers, beside a stderr
+/// line naming why.
 const ABANDONED: i32 = 1;
 
 fn register(pid: u32) {
@@ -201,14 +202,23 @@ pub fn exit(code: i32) -> ! {
 /// Ends a trace nobody waits on: every registered child is killed, and
 /// nothing is flushed, because stdout may be a closed pipe or held by the
 /// thread doing the work.
-fn abandon(code: i32) -> ! {
+fn abandon(code: i32, why: &[u8]) -> ! {
     ENDING.store(true, Ordering::Release);
     kill_children();
-    unsafe { libc::_exit(code) }
+    unsafe {
+        libc::write(libc::STDERR_FILENO, why.as_ptr().cast(), why.len());
+        libc::_exit(code)
+    }
 }
 
 extern "C" fn on_signal(signal: libc::c_int) {
-    abandon(128 + signal)
+    let why: &[u8] = match signal {
+        libc::SIGTERM => b"trace: stopped by SIGTERM\n",
+        libc::SIGINT => b"trace: stopped by SIGINT\n",
+        libc::SIGHUP => b"trace: stopped by SIGHUP\n",
+        _ => b"trace: stopped by a signal\n",
+    };
+    abandon(128 + signal, why)
 }
 
 /// The CPU time one trace process may spend, every thread counted. A cold
@@ -230,11 +240,7 @@ fn limit_cpu() {
 }
 
 extern "C" fn on_cpu_limit(signal: libc::c_int) {
-    const STOPPED: &[u8] = b"trace: stopped, because it spent its limit of CPU time\n";
-    unsafe {
-        libc::write(libc::STDERR_FILENO, STOPPED.as_ptr().cast(), STOPPED.len());
-    }
-    abandon(128 + signal)
+    abandon(128 + signal, b"trace: stopped, because it spent its limit of CPU time\n")
 }
 
 /// Marks every descriptor inherited above stderr close-on-exec, installs the
@@ -299,11 +305,14 @@ fn watch(watch_caller: bool) {
     let piped = watch_caller && stdout_is_pipe();
     let _ = std::thread::Builder::new().name("watchdog".into()).spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
-        if (watch_caller && std::os::unix::process::parent_id() != parent)
-            || claude.is_some_and(|pid| !alive(pid))
-            || (piped && hung_up(libc::STDOUT_FILENO))
-        {
-            abandon(ABANDONED);
+        if watch_caller && std::os::unix::process::parent_id() != parent {
+            abandon(ABANDONED, b"trace: stopped, because the process that started it ended\n");
+        }
+        if claude.is_some_and(|pid| !alive(pid)) {
+            abandon(ABANDONED, b"trace: stopped, because the Claude Code process CLAUDE_PID names ended\n");
+        }
+        if piped && hung_up(libc::STDOUT_FILENO) {
+            abandon(ABANDONED, b"trace: stopped, because the reader of its output closed it\n");
         }
     });
 }

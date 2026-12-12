@@ -31,7 +31,7 @@ export const tracer = defineMod({
   options,
   setup(mod) {
     const { current } = sessions
-    const everyAgent = current.goal
+    const everyAgent = current.agents
     everyAgent.beforeSessionStart(async (start, time) => noteOf(await hook(mod, 'SessionStart', time, { session_id: start.session, agent_id: start.task, cwd: start.cwd, source: start.source })))
     everyAgent.beforeContextEnd(async (context, time) => void (await hook(mod, 'PreCompact', time, { session_id: current.id, agent_id: context.task, cwd: current.cwd })))
     everyAgent.beforePrompt({ task: /./ }, async (prompt, time) => void (await hook(mod, 'SubagentStart', time, { session_id: prompt.session, agent_id: prompt.task, cwd: current.cwd })))
@@ -63,8 +63,18 @@ async function hook(mod: TracerMod, event: Event, { deadline }: ListenerTime, in
   const timeoutMs = Math.max(deadline - Date.now(), MARGIN_MS)
   const argv = ['trace', 'hook', event, '--harness', 'claude', '--deadline-ms', String(timeoutMs - MARGIN_MS), ...(mod.options.tracerOnly ? ['--tracer-only'] : [])]
   const traced = await process.run(argv, { cwd: input.cwd, stdin: JSON.stringify(input), timeoutMs }).catch((error: unknown) => new Error(`trace hook ${event}: ${messageOf(error)}`))
-  if (!(traced instanceof Error) && traced.exitCode === 0) return traced.stdout.trim() === '' ? undefined : (JSON.parse(traced.stdout) as Printed)
+  if (!(traced instanceof Error) && traced.exitCode === 0) return printedOf(event, traced.stdout)
   if (event === 'PreToolUse') return undefined
   if (traced instanceof Error) throw traced
-  throw new Error(`trace hook ${event} exited ${traced.exitCode}: ${traced.stderr.trim().split('\n').at(-1) ?? ''}`)
+  const why = traced.stderr.trim().split('\n').at(-1) || 'it printed nothing on stderr'
+  throw new Error(`trace hook ${event} exited ${traced.exitCode}: ${why}`)
+}
+
+function printedOf(event: Event, stdout: string): Printed | undefined {
+  if (stdout.trim() === '') return undefined
+  try {
+    return JSON.parse(stdout) as Printed
+  } catch (error) {
+    throw new Error(`trace hook ${event} printed what is not JSON (${messageOf(error)}): ${stdout.slice(0, 200)}`)
+  }
 }

@@ -733,6 +733,7 @@ fn a_hook_past_its_deadline_records_nothing() {
     let f = shop();
     let late = f.hook("SessionStart", "claude", &input(&f, json!({"source": "startup"})), &["--deadline-ms", "0"], &[]);
     assert_ne!(late.code, 0, "the deadline ends the process: {}", late.stderr);
+    assert!(late.stderr.contains("trace: stopped at its --deadline-ms of 0 ms"), "the deadline says why it ended: {:?}", late.stderr);
     // The docs the harness loads itself are recorded whatever the hook
     // prints; what the hook printed is not.
     let record = f.record(SESSION, "root");

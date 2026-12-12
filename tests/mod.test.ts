@@ -50,7 +50,7 @@ test("trace hook's deadline leaves a second of the listener's time to answer", a
 test("each moment reaches trace hook as its event, naming the agent it happened to", async () => {
   const tested = testMod(tracer, { projectRoot: ROOT })
   const ran = fakeTrace(tested)
-  const agent = await tested.startTask({ title: 'Explore the cart', agentType: 'Explore' })
+  const agent = await tested.startSubagent({ title: 'Explore the cart', agentType: 'Explore' })
 
   await tested.raise.beforeSessionStart({ source: 'startup' })
   await tested.raise.beforeContextEnd({ task: agent })
@@ -106,7 +106,7 @@ test('a doc trace already sent whole never loads again', async () => {
 
 test("a subagent's trace call runs as trace rewrote it", async () => {
   const tested = testMod(tracer, { projectRoot: ROOT })
-  const agent = await tested.startTask({ title: 'Explore the cart' })
+  const agent = await tested.startSubagent({ title: 'Explore the cart' })
   const rewritten = { command: 'TRACE_AGENT=agent-7 trace read a.ts' }
   fakeTrace(tested, () => ({ stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: rewritten } }) }))
 
@@ -161,4 +161,24 @@ test('a run that throws reports its own message, not exited 1', async () => {
   await tested.raise.beforeSessionStart({ source: 'startup' })
 
   expect(tested.shown.toasts.filter(({ type }) => type === 'error')).toEqual([{ type: 'error', message: 'The beforeSessionStart listener failed', description: 'trace hook SessionStart: spawn trace EACCES' }])
+})
+
+test('a trace hook that fails with nothing on stderr still says so', async () => {
+  const tested = testMod(tracer, { projectRoot: ROOT })
+  fakeTrace(tested, () => ({ exitCode: 1 }))
+
+  await tested.raise.beforeSessionStart({ source: 'startup' })
+
+  expect(tested.shown.toasts.filter(({ type }) => type === 'error')).toEqual([{ type: 'error', message: 'The beforeSessionStart listener failed', description: 'trace hook SessionStart exited 1: it printed nothing on stderr' }])
+})
+
+test('a trace hook that prints what is not JSON says what it printed', async () => {
+  const tested = testMod(tracer, { projectRoot: ROOT })
+  fakeTrace(tested, () => ({ stdout: 'warning: cache rebuilt\n{}' }))
+
+  await tested.raise.beforeSessionStart({ source: 'startup' })
+
+  const [toast] = tested.shown.toasts.filter(({ type }) => type === 'error')
+  expect(toast?.description).toStartWith('trace hook SessionStart printed what is not JSON (')
+  expect(toast?.description).toEndWith('): warning: cache rebuilt\n{}')
 })

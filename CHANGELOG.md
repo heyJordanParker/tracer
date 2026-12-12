@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.5
+
+- A `trace` that ends before it answers says why on stderr. It used to exit 1 and print nothing in four cases, so cmod's Log showed `trace hook PostToolUse exited 1:` with no cause: the hook's `--deadline-ms` passing, the process that started it ending, the Claude Code process `CLAUDE_PID` names ending, and the reader of its output closing it. Each now prints one line, as `trace: stopped at its --deadline-ms of 8000 ms, when its caller throws the answer away`, and a stopping signal names itself, as `trace: stopped by SIGTERM`.
+- The mod names every failure of `trace hook`: an exit with nothing on stderr says so, and an answer that is not JSON is quoted, where it threw a bare JSON parse error.
+- The mod runs on `@cmodjs/core` 20.10.0, whose calls wait while the cmod plugin starts, so `the cmod plugin did not hear about its pages and widgets: cmod is installing` no longer shows.
+
 ## 0.12.4
 
 - A call frees the agent's session lock before it writes its answer, so whoever reads the answer never holds up another call of that agent. 0.12.3 bounded the symptom: a call waited at most one second for the lock, then answered without recording, so `trace … | trace …` took a second longer and repeated context. Now a call records what it shows, then prints it, and the one-second wait is gone. A call whose stdout has no reader still records nothing.
